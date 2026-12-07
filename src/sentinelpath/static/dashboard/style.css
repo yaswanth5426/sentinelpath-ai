@@ -226,9 +226,43 @@ header .tagline {
 }
 
 #graph-container {
-  height: 420px;
+  width: 100%;
+  min-width: 0;
+  height: clamp(320px, 55vh, 560px);
   border-radius: 10px;
   background: rgba(0, 0, 0, 0.2);
+  overflow: hidden;
+}
+
+.graph-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+  color: #9aa3b5;
+  font-size: 0.85rem;
+}
+
+.graph-control-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.graph-control-buttons button {
+  padding: 0.4rem 0.7rem;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 6px;
+  background: #252b38;
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.graph-control-buttons button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 #risk-table {
@@ -450,4 +484,44 @@ button:focus-visible {
   font-size: 0.82rem;
   margin-bottom: 0.6rem;
   font-style: italic;
+}
+
+.minimum-score-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: #c6ccda;
+  font-size: 0.9rem;
+}
+
+.minimum-score-control input {
+  width: 8rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 6px;
+  background: #171b26;
+  color: #ffffff;
+}
+
+.pagination-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  padding-top: 1rem;
+  color: #c6ccda;
+}
+
+.pagination-controls button {
+  padding: 0.45rem 0.8rem;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 6px;
+  background: #252b38;
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.pagination-controls button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }

@@ -56,10 +56,22 @@
       <div class="panel">
         <h2>Attack graph (predicted next steps)</h2>
         <div id="graph-container"></div>
+        <div class="graph-controls">
+          <span id="graph-destination-status" aria-live="polite">Showing 0 of 0 predicted destinations</span>
+          <div class="graph-control-buttons">
+            <button id="graph-show-more" type="button" disabled>Show More</button>
+            <button id="graph-show-all" type="button" disabled>Show All</button>
+            <button id="graph-show-top7" type="button" disabled>Show Top 7</button>
+          </div>
+        </div>
       </div>
 
       <div class="panel">
         <h2>Risk scores</h2>
+        <label class="minimum-score-control" for="minimum-score">
+          Minimum score
+          <input id="minimum-score" type="number" min="0" step="any" value="0" />
+        </label>
         <p id="risk-table-caption" class="table-caption"></p>
         <table id="risk-table">
           <thead>
@@ -75,6 +87,11 @@
           </thead>
           <tbody id="risk-table-body"></tbody>
         </table>
+        <nav class="pagination-controls" aria-label="Risk score pages">
+          <button id="risk-page-previous" type="button" disabled>Previous</button>
+          <span id="risk-page-status" aria-live="polite">Page 0 of 0</span>
+          <button id="risk-page-next" type="button" disabled>Next</button>
+        </nav>
       </div>
 
       <div class="panel recommendations-panel">
