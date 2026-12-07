@@ -2,28 +2,25 @@
 graph_builder.infrastructure.networkx_adapter
 ================================================
 
-GraphBuilderPort'un NetworkX implementasyonu (bkz. ADR 0001, neden
-NetworkX secildi). Bu, projede NetworkX'in fiilen kullanildigi ilk
-dosyadir.
+NetworkX implementation of GraphBuilderPort (see ADR 0001 for the choice
+of NetworkX). This is where NetworkX is first used in the project.
 
-MultiDiGraph secimi
---------------------
-DiGraph degil MultiDiGraph kullaniyoruz: ayni (source, target) host
-cifti arasinda BIRDEN FAZLA farkli iliski tipi olabilir (orn. hem
-basarili bir authenticate hem de ayrica genel bir ag baglantisi
-gozlemlenmis olabilir). DiGraph bu ikinci edge'i birincinin uzerine
-yazardi -- bilgi kaybi. MultiDiGraph'ta her (source, target, key) ucluesu
-ayri bir parallel edge'dir; key olarak RelationType.value kullaniyoruz,
-boylece ayni cift arasinda relation basina EN FAZLA bir edge olur
-(tekrarlanan ayni-tip event'ler, edge SAYISI degil edge WEIGHT'i artirir).
-
-Stateless tasarim
+MultiDiGraph choice
 -------------------
-Bu sinif hicbir ic durum (instance state) tutmaz. Her `build()` cagrisi
-sifirdan bir graf kurar; `merge_static_topology()` mevcut bir snapshot'i
-girdi olarak alir ve YENI bir snapshot doner (mutasyon yok). Bu,
-AttackGraphSnapshot'in immutable deger nesnesi felsefesiyle tutarlidir
-(bkz. core/models.py).
+We use MultiDiGraph instead of DiGraph because a host pair may have
+multiple relation types (e.g. a successful authentication and a general
+network connection). DiGraph would overwrite one edge with the other and
+lose information. Each (source, target, key) triple in a MultiDiGraph is a
+separate parallel edge. RelationType.value is the key, so there is at most
+one edge per relation for a pair; repeated events of the same type increase
+the edge weight, not the edge count.
+
+Stateless design
+----------------
+This class holds no instance state. Each `build()` call creates a graph from
+scratch; `merge_static_topology()` takes an existing snapshot and returns a
+new one without mutation. This matches the immutable value-object design
+of AttackGraphSnapshot (see core/models.py).
 """
 
 from __future__ import annotations
@@ -42,18 +39,17 @@ from sentinelpath.core.models import (
     RelationType,
 )
 
-# MITRE ATT&CK T1021 (Remote Services) alt-teknikleri -- bir bu prefix ile
-# baslayan bir teknik gozlemlendiyse, bu baglanti lateral movement
-# gostergesi olarak etiketlenir (bkz. Faz 2'deki PORT_TO_TECHNIQUE tablosu
-# ile ayni MITRE kategorisi).
+# MITRE ATT&CK T1021 (Remote Services) sub-techniques. If an observed
+# technique starts with this prefix, label the connection as lateral
+# movement (same MITRE category as the PORT_TO_TECHNIQUE table in phase 2).
 LATERAL_MOVEMENT_TECHNIQUE_PREFIX = "T1021"
 
 
 def _classify_relation(event: NormalizedEvent) -> RelationType:
-    """Tek bir event'in graf uzerinde HANGI iliski tipini temsil ettigine
-    karar verir. Bu siniflandirma sirasi ONEMLIDIR: daha spesifik/guclu
-    sinyaller (basarili authenticate, bilinen lateral movement teknigi)
-    genel 'sadece baglanti var' sinyalinden ONCE kontrol edilir.
+    """Determine which graph relation type a single event represents.
+    Classification order matters: more specific/stronger signals (successful
+    authentication or a known lateral movement technique) are checked before
+    the general signal that a connection exists.
     """
 
     if event.source is EventSource.AUTH and event.metadata.get("outcome") == "success":
@@ -86,13 +82,11 @@ def graph_to_snapshot(graph: nx.MultiDiGraph) -> AttackGraphSnapshot:
 
 
 def snapshot_to_graph(snapshot: AttackGraphSnapshot) -> nx.MultiDiGraph:
-    """AttackGraphSnapshot'i tekrar bir nx.MultiDiGraph'a cevirir.
+    """Convert an AttackGraphSnapshot back into an nx.MultiDiGraph.
 
-    Bu fonksiyon, `merge_static_topology`'nin var olan bir snapshot
-    uzerine ekleme yapabilmesi icin gereklidir; ayrica Faz 6'da Attack
-    Path Engine'in de NetworkX algoritmalarini (shortest_path vb.)
-    calistirmak icin ayni fonksiyonu kullanmasi beklenir -- bu yuzden
-    module-level, disari acik (public) bir fonksiyon olarak tutuluyor.
+    This lets `merge_static_topology` add edges to an existing snapshot.
+    The Attack Path Engine also uses it for NetworkX algorithms (e.g.
+    shortest_path) in phase 6, so it is a public module-level function.
     """
 
     graph: nx.MultiDiGraph = nx.MultiDiGraph()
@@ -110,9 +104,9 @@ def snapshot_to_graph(snapshot: AttackGraphSnapshot) -> nx.MultiDiGraph:
 
 
 class NetworkXGraphBuilder:
-    """GraphBuilderPort'u NetworkX MultiDiGraph ile karsilayan adapter.
-    `domain.ports.GraphBuilderPort`'tan miras ALMAZ (Protocol, yapisal
-    tiplemedir).
+    """Adapter implementing GraphBuilderPort with a NetworkX MultiDiGraph.
+    It does not inherit from `domain.ports.GraphBuilderPort`; Protocol uses
+    structural typing.
     """
 
     def build(
@@ -122,17 +116,16 @@ class NetworkXGraphBuilder:
         graph.add_nodes_from(v.host_id for v in feature_vectors)
 
         edge_counts: Counter[tuple[str, str, RelationType]] = Counter()
-        # Faz 6'da eklendi (ADR 0007): her (source, target, relation)
-        # uclusu icin gozlemlenen SPESIFIK MITRE teknik ID'lerini de
-        # ayrica takip ediyoruz -- relation kategorisi kaba, bu kume
-        # spesifik.
+        # Added in phase 6 (ADR 0007): also track observed specific MITRE
+        # technique IDs for each (source, target, relation) triple. The
+        # relation category is broad; this set is specific.
         edge_techniques: dict[tuple[str, str, RelationType], set[str]] = {}
 
         for event in events:
             if event.target_host is None:
                 continue
             if event.source_host == event.target_host:
-                continue  # self-loop: sinyal degeri yok (bkz. Faz 2'deki ayni karar)
+                continue  # Self-loop has no signal value (same decision as phase 2)
 
             relation = _classify_relation(event)
             key = (event.source_host, event.target_host, relation)
@@ -163,9 +156,9 @@ class NetworkXGraphBuilder:
         for source, target in topology_edges:
             graph.add_node(source)
             graph.add_node(target)
-            # Idempotency: ayni statik edge iki kez merge edilirse
-            # (orn. topology dosyasi yeniden okunursa) mukerrer edge
-            # OLUSMAMALIDIR -- has_edge kontrolu bunu saglar.
+            # Idempotency: merging the same static edge twice (e.g. if the
+            # topology file is re-read) must not create a duplicate.
+            # has_edge enforces this.
             if not graph.has_edge(source, target, key=RelationType.NETWORK_REACHABLE.value):
                 graph.add_edge(
                     source,
@@ -180,15 +173,13 @@ class NetworkXGraphBuilder:
     def merge_detected_edges(
         self, snapshot: AttackGraphSnapshot, detected_edges: list[GraphEdge]
     ) -> AttackGraphSnapshot:
-        """Faz B / ADR 0015: dis bir dedektorun (orn.
-        discovery_detection.scan_detector) urettigi ZENGIN kenarlari
-        (relation, weight, mitre_technique_ids dahil) mevcut bir grafa
-        birlestirir.
+        """Merge rich edges from an external detector (e.g.
+        discovery_detection.scan_detector) into an existing graph,
+        including relation, weight, and mitre_technique_ids.
 
-        merge_static_topology()'den FARKI: o fonksiyon basit (source,
-        target) ciftlerini HER ZAMAN NETWORK_REACHABLE/weight=1.0 olarak
-        ekler. Bu fonksiyon ise cagiran tarafin ONCEDEN hesapladigi TAM
-        GraphEdge nesnelerini OLDUGU GIBI ekler.
+        Unlike merge_static_topology(), which always adds simple
+        (source, target) pairs as NETWORK_REACHABLE with weight 1.0, this
+        method adds the complete GraphEdge objects calculated by the caller.
         """
         graph = snapshot_to_graph(snapshot)
 

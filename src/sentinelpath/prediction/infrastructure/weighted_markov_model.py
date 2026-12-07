@@ -2,51 +2,42 @@
 prediction.infrastructure.weighted_markov_model
 ====================================================
 
-PredictionModelPort'un MVP implementasyonu. Model secim gerekcesi icin
-bkz. docs/adr/0009-prediction-model-selection.md -- ozet: bu proje yeni
-kuruldugu icin etiketli egitim verisi yok, bu yuzden gozlemlenen graf
-agirliklarini (ampirik gozlem sikligi) dogrudan olasilik tahmini olarak
-kullanan, egitim gerektirmeyen bir yontem seciyoruz.
+MVP implementation of PredictionModelPort. See
+docs/adr/0009-prediction-model-selection.md for the model-selection rationale:
+the project has no labeled training data yet, so it uses an untrained method
+that derives predictions from observed graph weights (empirical frequencies).
 
-ONEMLI DURUSTLUK NOTU: Bu, formel anlamda kalibre edilmis bir Bayesian
-posterior DEGILDIR. Verilen aday kumesi (candidate_paths) uzerinde
-GORELI bir siralama uretir ve bunu bir olasilik dagilimina (toplam=1.0)
-normalize eder. "Bu yolun GERCEK olasiligi %62" gibi bir istatistiksel
-iddia değil; "verilen adaylar arasinda, gozlemlenen frekanslara gore
-bu yolun goreli agirligi %62" seklinde okunmalidir. Faz 7+ (gercek
-etiketli geri bildirim biriktiginde) daha once ADR 0009'da belirtilen
-tetikleyicilerle bu yontem yeniden degerlendirilmelidir.
+IMPORTANT LIMITATION: This is not a formally calibrated Bayesian posterior.
+It ranks the supplied candidate_paths and normalizes their scores to a
+probability distribution (sum = 1.0). Read a result as "this path has 62% of
+the relative weight among the supplied candidates, based on observed
+frequencies," not as a statistical claim that the path has a 62% real-world
+probability. Reassess the method when labeled feedback becomes available, using
+the triggers described in ADR 0009.
 
-IKINCI DURUSTLUK NOTU (implementasyon sirasinda kendi kendini duzelten
-bir hata): Ilk tasarimda "daha uzun zincirler carpimsal olarak dogal
-bir ceza alir" varsayimiyla yola cikilmisti. Bu YANLIS cikti: agirliklar
-(weight) GOZLEM SAYISIdir ve genelde >=1'dir; >=1 degerleri carpmak
-skoru BUYUTUR, kucultmez. Yani 2 hop'luk guclu-gozlemlenmis bir zincir,
-1 hop'luk zayif-gozlemlenmis bir zincirden DAHA YUKSEK skor alabilir --
-ki bu aslinda MANTIKSIZ degildir (her iki adimda da guclu kanit varsa,
-bu gercekten daha "guclu" bir senaryo olabilir). Bu yuzden "kisa yol
-=her zaman daha olasi" iddiasi KALDIRILDI. Bu skorlama, hop sayisina
-gore degil, TOPLAM KANIT AGIRLIGINA gore siralar. Dogru bir Markov
-zinciri (her hop icin lokal gecis olasiligi, kaynak node'un TUM cikis
-agirligina bolunerek normalize edilmis) bu ozelligi saglar ama bu,
-CandidatePath'in her hop icin kaynak node'un toplam cikis agirligini
-da tasimasini gerektirirdi (ADR 0008'i bir kez daha genisletmek) --
-bu, MVP kapsaminin disina cikildigi icin bilerek ERTELENDI ve burada
-acikca belgeleniyor.
+SECOND LIMITATION (corrected during implementation): The initial design
+assumed longer chains would naturally receive a multiplicative penalty. That
+was incorrect: edge weights are observation counts, usually >= 1, and
+multiplying such values increases scores. A strongly observed two-hop chain
+can score higher than a weakly observed one-hop chain; this is not necessarily
+wrong when both steps have strong evidence. The claim "shorter paths are
+always more likely" was removed. This scorer ranks by total evidence weight,
+not hop count. A proper Markov chain would normalize each hop by the source
+node's total outgoing weight, but that requires adding the outgoing total to
+each CandidatePath hop (another extension to ADR 0008). This was deferred
+outside the MVP scope and is documented here.
 
-UCUNCU DURUSTLUK NOTU (SentinelBench ile gercek veride bulundu, ADR
-0017): Ham agirlik (weight = Graph Builder'da gozlemlenen HAM EVENT
-SAYISI, bkz. networkx_adapter.py) dogrudan carpana sokuluyordu. Gercek
-LANL verisiyle (C17693 senaryosu) test edildiginde, bunun ciddi bir
-sorun oldugu ortaya cikti: yuksek hacimli MESRU trafik (orn. 496 kez
-tekrarlanan bir servis baglantisi) skoru, nadir ama GERCEK bir kimlik
-dogrulama olayini (weight=1) 744 KAT ezebiliyordu -- gercek redteam.txt
-saldirganinin tum hedefleri, 343 adayin en altina (~250. sira) dusuyordu.
-Duzeltme: agirlik, kullanilmadan once log1p ile sikistirilir. Bu,
-siralamayi KORUR (daha fazla gozlem hala daha guclu kanittir) ama
-acik uctu buyumeyi sinirlar (744 kat fark ~13 kata indi). Bu, projenin
-Tukey IQR'da (discovery_detection) kullandigi ayni "agir kuyruklu
-dagilimlari sikistirma" felsefesinin burada da uygulanmasidir.
+THIRD LIMITATION (found on real data with SentinelBench; ADR 0017): Raw edge
+weight (the raw event count observed by Graph Builder; see networkx_adapter.py)
+was multiplied directly into the score. Testing against real LANL data for
+C17693 exposed a serious problem: high-volume legitimate traffic (for example,
+a service connection repeated 496 times) could outweigh a rare but real
+authentication event (weight=1) by 744x. All known attacker targets fell near
+the bottom of the 343 candidates (around rank 250). The fix applies log1p to
+weights before scoring. This preserves their ordering as evidence while
+limiting unbounded growth; the 744x gap fell to about 13x. This applies the
+same heavy-tail compression principle used with Tukey IQR in
+discovery_detection.
 """
 
 from __future__ import annotations
@@ -61,27 +52,25 @@ from sentinelpath.core.models import (
     TechniquePrediction,
 )
 
-# Iliski tipi basina, bir hop'un "saldiri-iliskili" agirligini
-# carpan olarak ayarlayan onceki (prior). Degerler kesin bir bilim
-# degil, guvenlik alan bilgisine dayanan MAKUL varsayimlardir --
-# gercek etiketli veri biriktiginde bu carpanlarin YERINE ogrenilmis
-# agirliklar konulabilir (bkz. ADR 0009).
+# Prior multiplier for the "attack relevance" of each relation type. These
+# values are informed assumptions based on security expertise, not exact
+# science. Learned weights may replace them when labeled data is available
+# (see ADR 0009).
 DEFAULT_RELATION_PRIORS: dict[RelationType, float] = {
     RelationType.OBSERVED_LATERAL_MOVEMENT: 3.0,
     RelationType.AUTHENTICATES_TO: 2.0,
     RelationType.TRUSTS: 1.5,
     RelationType.NETWORK_REACHABLE: 1.0,
-    # Faz B / ADR 0015: Discovery taktigi (TA0007), Lateral Movement'tan
-    # ONCE ve ondan daha ZAYIF bir kanittir -- mevcut olcegin (1.0-3.0)
-    # bir basamak ALTINA yerlestirilir. Bu deger ground truth'a (redteam.txt)
-    # gore AYARLANMAMISTIR -- tablonun kendi ic mantigina dayanir.
+    # Phase B / ADR 0015: Discovery (TA0007) precedes Lateral Movement and is
+    # weaker evidence, so it is set one step below the existing 1.0–3.0 scale.
+    # This value was not tuned against ground truth (redteam.txt); it follows
+    # the table's internal scale.
     RelationType.OBSERVED_SCANNING: 0.5,
 }
 
-# Bilinen MITRE ATT&CK teknik ID -> insan-okunur isim eslemesi. MVP
-# kapsaminda yalnizca bu projede fiilen uretilen teknikleri icerir
-# (bkz. Faz 2 PORT_TO_TECHNIQUE tablosu). Bilinmeyen bir ID icin
-# teknigin kendisi isim olarak kullanilir (asagida _technique_name).
+# Map known MITRE ATT&CK technique IDs to human-readable names. The MVP
+# includes only techniques currently produced by this project (see the Phase 2
+# PORT_TO_TECHNIQUE table). For unknown IDs, use the ID itself as the name.
 MITRE_TECHNIQUE_NAMES: dict[str, str] = {
     "T1021.001": "Remote Services: Remote Desktop Protocol",
     "T1021.002": "Remote Services: SMB/Windows Admin Shares",
@@ -98,9 +87,9 @@ def _technique_name(technique_id: str) -> str:
 
 
 class WeightedMarkovPredictionModel:
-    """PredictionModelPort'u agirlikli-Markov yontemiyle karsilayan
-    adapter. `domain.ports.PredictionModelPort`'tan miras ALMAZ
-    (Protocol, yapisal tiplemedir).
+    """Adapter implementing PredictionModelPort with a weighted Markov
+    method. It does not inherit from `domain.ports.PredictionModelPort`
+    because Protocol uses structural typing.
     """
 
     def __init__(self, relation_priors: dict[RelationType, float] | None = None) -> None:
@@ -111,32 +100,29 @@ class WeightedMarkovPredictionModel:
 
     def predict(self, candidate_paths: list[CandidatePath]) -> PredictionResult:
         if not candidate_paths:
-            raise ValueError("predict() en az bir CandidatePath gerektirir")
+            raise ValueError("predict() requires at least one CandidatePath")
 
         target_node = self._infer_target_node(candidate_paths)
 
-        # Adim 1: her yol icin HAM skor (hop agirliklari x iliski-tipi
-        # onceligi carpimi). Bu, hop sayisina gore DEGIL, TOPLAM
-        # GOZLEMLENMIS KANIT AGIRLIGINA gore siralar -- "kisa yol =
-        # daha olasi" gibi bir iddia BILEREK yapilmiyor (bkz. modul
-        # docstring'indeki "IKINCI DURUSTLUK NOTU").
+        # Step 1: calculate a raw score for each path (hop weights multiplied
+        # by relation priorities). Rank by total observed evidence, not hop
+        # count; no claim is made that a shorter path is more likely (see the
+        # second limitation in the module docstring).
         raw_scores: list[float] = []
         for path in candidate_paths:
             score = 1.0
             for relation, weight in zip(path.hop_relations, path.hop_weights, strict=True):
-                # bkz. modul docstring'i "UCUNCU DURUSTLUK NOTU" / ADR 0017:
-                # ham agirlik (gozlemlenen event SAYISI) dogrudan carpana
-                # sokulmadan once log1p ile sikistirilir -- yuksek hacimli
-                # mesru trafigin nadir ama gercek kanitlari ezmesini onler.
+                # See the third limitation in the module docstring and ADR 0017:
+                # compress raw event-count weights with log1p before scoring so
+                # high-volume legitimate traffic does not overwhelm rare evidence.
                 dampened_weight = math.log1p(weight)
                 score *= dampened_weight * self._relation_priors.get(relation, 1.0)
             raw_scores.append(score)
 
-        # Adim 2: sadece SON hop'ta bilinen teknigi olan yollari
-        # (technique, path, raw_score) uclulerine genislet. Teknik
-        # bilinmeyen yollar (orn. sadece network_reachable, hic MITRE
-        # teknigi gozlemlenmemis) bu asamada elenir -- PredictionResult
-        # ozellikle MITRE teknik tahmini icindir (bkz. modul docstring'i).
+        # Step 2: expand only paths with a known technique on the final hop
+        # into (technique, path, raw_score) tuples. Paths with no known MITRE
+        # technique (for example, network_reachable alone) are excluded because
+        # PredictionResult is specifically for MITRE technique predictions.
         scored_predictions: list[tuple[str, CandidatePath, float]] = []
         for path, raw_score in zip(candidate_paths, raw_scores, strict=True):
             last_hop_techniques = self._last_hop_techniques(path)
@@ -151,7 +137,7 @@ class WeightedMarkovPredictionModel:
                 generated_at=datetime.now(UTC),
             )
 
-        # Adim 3: normalize et (toplam = 1.0) ve azalan olasiliga gore sirala.
+        # Step 3: normalize to a total of 1.0 and sort by descending probability.
         total_score = sum(score for _, _, score in scored_predictions)
         predictions = tuple(
             sorted(
@@ -178,33 +164,31 @@ class WeightedMarkovPredictionModel:
 
     @staticmethod
     def _infer_target_node(candidate_paths: list[CandidatePath]) -> str:
-        """Tum adaylarin AYNI baslangic node'undan geldigi varsayilir
-        (Attack Path Engine'in find_candidate_paths(start_node=X) tek
-        bir X icin cagrilmasindan dogal olarak gelir). Bu varsayim
-        ihlal edilirse (orn. yanlislikla farkli start_node'lardan gelen
-        adaylar karistirilirsa), acikca hata veriyoruz -- sessiz yanlis
-        sonuc yerine.
+        """All candidates are expected to share the same starting node,
+        as they normally come from one call to
+        find_candidate_paths(start_node=X). Raise an explicit error if this
+        assumption is violated, rather than returning a silently incorrect result.
         """
 
         origins = {path.path_nodes[0] for path in candidate_paths if path.path_nodes}
         if len(origins) != 1:
             raise ValueError(
-                f"Tum candidate_paths ayni baslangic node'undan gelmelidir, "
-                f"bulunanlar: {sorted(origins)}"
+                f"All candidate_paths must have the same starting node; "
+                f"found: {sorted(origins)}"
             )
         return next(iter(origins))
 
     @staticmethod
     def _last_hop_techniques(path: CandidatePath) -> tuple[str, ...]:
-        """Bir yolun SON hop'unda gozlemlenen teknik(ler)i dondurur.
-        'Sonraki adim' tahmini, dogasi geregi EN SON gecisi (en yeni
-        gozlemi) esas almalidir -- yolun ilk hop'lari zaten gozlemlenmis
-        gecmisi temsil eder, tahmin edilen kisim SONdur.
+        """Return the technique(s) observed on a path's final hop.
+        A "next step" prediction must use the final transition (the newest
+        observation): earlier hops are observed history, while the final hop
+        is the predicted step.
 
-        `hop_technique_ids[-1]` kullanilir (bkz. ADR 0008 guncellemesi)
-        -- `plausible_techniques` TUM hop'larin birlesimi oldugu icin
-        BURADA KULLANILMAZ (coklu-hop'lu bir yolda ilk hop'un teknigini
-        yanlislikla 'sonraki adim' olarak sunardi).
+        `hop_technique_ids[-1]` is used (see the ADR 0008 update)
+        Use `hop_technique_ids[-1]` (see the ADR 0008 update), not
+        `plausible_techniques`, which combines techniques from all hops and
+        could incorrectly present an earlier technique as the next step.
         """
 
         if not path.hop_technique_ids:

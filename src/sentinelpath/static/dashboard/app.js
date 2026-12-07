@@ -1,22 +1,22 @@
 /*
  * app.js
  * ========
- * Bu dosya BILEREK iki bolume ayrilmistir:
- *   1. SAF FONKSIYONLAR (DOM'a, fetch'e, tarayiciya bagimli degil) --
- *      bu fonksiyonlar Node.js altinda test edilebilir (bkz.
- *      tests/dashboard/test_app_pure_functions.js). ADR 0003/0011'deki
- *      "framework I/O'yu saf mantiktan ayir" prensibinin bu kez
- *      backend Python degil, frontend JS icin uygulanmis halidir.
- *   2. DOM/fetch KODU -- sadece tarayicida calisir, bu ortamda test
- *      EDILEMEDI (headless browser aracı mevcut degil).
+ * This file is intentionally divided into two sections:
+ *   1. PURE FUNCTIONS (independent of the DOM, fetch, and browser) --
+ *      these can be tested under Node.js (see
+ *      tests/dashboard/test_app_pure_functions.js). This applies the
+ *      ADR 0003/0011 principle of separating framework I/O from pure
+ *      logic to frontend JavaScript.
+ *   2. DOM/fetch CODE -- runs only in the browser and is not tested
+ *      here (a headless browser tool is unavailable).
  */
 
-// --- 1. SAF FONKSIYONLAR (test edilebilir) ---------------------------------
+// --- 1. PURE FUNCTIONS (testable) ---------------------------------
 
 /**
- * Risk skoruna (0-100) gore bir renk dondurur: dusuk=yesil, orta=sari,
- * yuksek=kirmizi. style.css'teki degiskenlerle AYNI renk semasi
- * (backend'deki JSONReporting.RISK_GRADIENT_COLORS ile de tutarlidir).
+ * Returns a color for a risk score (0-100): low=green, medium=yellow,
+ * high=red. Uses the same color scheme as the variables in style.css
+ * and JSONReporting.RISK_GRADIENT_COLORS in the backend.
  */
 function riskColor(score) {
   if (score >= 60) return "#ff6666";
@@ -25,12 +25,12 @@ function riskColor(score) {
 }
 
 /**
- * API'den donen ReportResponse benzeri bir nesneyi, vis-network'un
- * bekledigi {nodes, edges} formatina cevirir.
+ * Converts a ReportResponse-like object from the API to the {nodes,
+ * edges} format expected by vis-network.
  *
- * Node'lar: kaynak host (target_node) + her risk skorunun hedef host'u.
- * Edge'ler: kaynak -> her hedef, teknik ID'si ile etiketli, risk
- * skoruna gore renklendirilmis.
+ * Nodes: the source host (target_node) and each risk score's target host.
+ * Edges: one from the source to each target, labeled with its technique
+ * ID and colored according to its risk score.
  */
 function buildGraphData(report) {
   const filtered = report.risk_scores
@@ -62,28 +62,27 @@ function buildGraphData(report) {
 }
 
 /**
- * baseline_confidence null olabilir (bkz. ADR 0010) -- bu durumda
- * "N/A" gosterilmelidir, "0.00" gibi yanlis-yorumlanabilir bir deger
- * DEGIL.
+ * baseline_confidence may be null (see ADR 0010). In that case, show
+ * "N/A" rather than a potentially misleading value such as "0.00".
  */
 function formatConfidence(confidence) {
   if (confidence === null || confidence === undefined) return "N/A";
   return confidence.toFixed(2);
 }
 
-/** Risk skorlarini azalan skora gore siralar (API zaten sirali doner,
- * ama dashboard'un kendi ic tutarliligi icin burada da garanti edilir). */
+/** Sorts risk scores in descending order. The API already sorts them,
+ * but this also keeps the dashboard internally consistent. */
 function sortRiskScoresDescending(riskScores) {
   return [...riskScores].sort((a, b) => b.score - a.score);
 }
 
-// Node.js altinda test edilebilmesi icin (tarayicida bu blok calismaz,
-// `module` tanimsiz oldugu icin sessizce atlanir).
+// Allows testing under Node.js (this block is skipped in the browser,
+// where `module` is undefined).
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { riskColor, buildGraphData, formatConfidence, sortRiskScoresDescending };
 }
 
-// --- 2. DOM/fetch KODU (sadece tarayicida calisir) -------------------------
+// --- 2. DOM/fetch code (runs in the browser only) --------------------------
 
 if (typeof window !== "undefined") {
   const DEMO_EVENTS = buildDemoEvents();
@@ -92,7 +91,7 @@ if (typeof window !== "undefined") {
   document.getElementById("load-lanl-btn").addEventListener("click", runLanlScenario);
 
   async function runDemoScenario() {
-    setStatus("Pipeline calistiriliyor...", "loading");
+    setStatus("Running pipeline...", "loading");
     document.getElementById("load-demo-btn").disabled = true;
 
     const requestBody = {
@@ -114,37 +113,37 @@ if (typeof window !== "undefined") {
       });
       if (!response.ok) {
         const detail = await response.text();
-        throw new Error(`API hatasi (${response.status}): ${detail}`);
+        throw new Error(`API error (${response.status}): ${detail}`);
       }
       const report = await response.json();
       renderReport(report);
-      setStatus(`Tamamlandi -- ${report.risk_scores.length} risk skoru, ${report.recommendations.length} oneri.`);
+      setStatus(`Complete — ${report.risk_scores.length} risk scores, ${report.recommendations.length} recommendations.`);
     } catch (err) {
-      setStatus(`Hata: ${err.message}`);
+      setStatus(`Error: ${err.message}`);
     } finally {
       document.getElementById("load-demo-btn").disabled = false;
     }
   }
 
   async function runLanlScenario() {
-    setStatus("Gercek LANL verisi yukleniyor...", "loading");
+    setStatus("Loading real LANL data...", "loading");
     document.getElementById("load-lanl-btn").disabled = true;
     try {
       const payloadResponse = await fetch("/dashboard/lanl_demo_payload.json");
       const requestBody = await payloadResponse.json();
 
-      setStatus("Pipeline calistiriliyor (gercek veri)...", "loading");
+      setStatus("Running pipeline (real data)...", "loading");
       const response = await fetch("/api/v1/predict", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(requestBody),
       });
-      if (!response.ok) throw new Error(`API hatasi (${response.status})`);
+      if (!response.ok) throw new Error(`API error (${response.status})`);
       const report = await response.json();
       renderReport(report);
-      setStatus(`Tamamlandi (GERCEK LANL verisi) -- ${report.risk_scores.length} risk skoru.`);
+      setStatus(`Complete (real LANL data) — ${report.risk_scores.length} risk scores.`);
     } catch (err) {
-      setStatus(`Hata: ${err.message}`);
+      setStatus(`Error: ${err.message}`);
     } finally {
       document.getElementById("load-lanl-btn").disabled = false;
     }
@@ -163,7 +162,7 @@ if (typeof window !== "undefined") {
     renderGraph(report);
   }
 
-  const MIN_DISPLAYED_SCORE = 1.0; // gurultu esigi -- bkz. ADR 0016
+  const MIN_DISPLAYED_SCORE = 1.0; // Noise threshold — see ADR 0016
 
   function renderRiskTable(report) {
     const tbody = document.getElementById("risk-table-body");
@@ -175,8 +174,8 @@ if (typeof window !== "undefined") {
     if (caption) {
       const hidden = all.length - sorted.length;
       caption.textContent = hidden > 0
-        ? `${sorted.length} / ${all.length} sonuç gösteriliyor (skor > ${MIN_DISPLAYED_SCORE}, ${hidden} düşük-sinyal sonuç gizlendi)`
-        : `${sorted.length} sonuç gösteriliyor`;
+        ? `Showing ${sorted.length} of ${all.length} results (score > ${MIN_DISPLAYED_SCORE}; ${hidden} low-signal results hidden)`
+        : `Showing ${sorted.length} results`;
     }
 
     sorted.forEach((rs, i) => {
@@ -243,11 +242,9 @@ if (typeof window !== "undefined") {
     const container = document.getElementById("graph-container");
     const { nodes, edges } = buildGraphData(report);
     const data = { nodes: new vis.DataSet(nodes), edges: new vis.DataSet(edges) };
-    // Fizik-tabanli (O(n^2), yuzlerce node'da tarayiciyi kilitledigi
-    // GERCEK LANL testinde bulundu) yerine, grafimizin zaten sahip
-    // oldugu yildiz/agac seklini kullanan HIYERARSIK bir duzen --
-    // deterministik, hizli, ve saldirgan->hedef akisini gorsel olarak
-    // daha anlamli gosteriyor.
+    // Use a deterministic, fast hierarchical layout that matches the graph's
+    // existing star/tree structure. A physics-based layout is O(n²) and was
+    // found to freeze the browser with hundreds of nodes during real LANL testing.
     const options = {
       nodes: {
         shape: "dot",
@@ -284,7 +281,7 @@ if (typeof window !== "undefined") {
   }
 
   function buildDemoEvents() {
-    // Ayni senaryo scripts/demo_end_to_end.py ile -- tutarlilik icin.
+    // Keep the scenario consistent with scripts/demo_end_to_end.py.
     return [
       { event_id: "net-1", timestamp: "2026-08-05T02:15:00Z", source: "network", source_host: "10.0.0.50", target_host: "10.0.0.10", raw_action: "tcp_connect:rdp", mitre_technique_id: "T1021.001", metadata: { dst_port: "3389", protocol: "tcp" } },
       { event_id: "net-2", timestamp: "2026-08-05T02:20:00Z", source: "network", source_host: "10.0.0.10", target_host: "10.0.0.20", raw_action: "tcp_connect:smb_admin_shares", mitre_technique_id: "T1021.002", metadata: { dst_port: "445", protocol: "tcp" } },

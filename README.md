@@ -9,8 +9,6 @@ Predict the attacker's next move — with explainable, evidence-based probabilit
 
 ![SentinelPath AI — MITRE ATT&CK-based attack path prediction, validated on real network traffic and the LANL dataset](docs/media/sentinelpath.png)
 
-[Türkçe README](README_TR.md)
-
 ## Quickstart
 
 Try the full pipeline end-to-end in under 2 minutes — no external data required, uses a built-in demo scenario.
@@ -511,9 +509,6 @@ including labeled red-team activity. Two new Collector adapters
 (`LANLAuthCollector`, `LANLFlowsCollector`) were built to ingest this
 data through the exact same pipeline used everywhere else in the
 system — no special-cased logic.
-
-![Gerçek LANL verisiyle dashboard sonucu](docs/media/dashboard_real_data.png)
-![Gerçek LANL verisiyle risk skorları ve öneriler](docs/media/dashboard_real_data2.png)
 
 Running the full pipeline against a confirmed real attacker host from
 this dataset surfaced three genuine, real-scale findings — none of

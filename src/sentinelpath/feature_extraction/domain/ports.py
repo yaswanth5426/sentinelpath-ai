@@ -2,26 +2,24 @@
 feature_extraction.domain.ports
 ================================
 
-Bu katmanin sorumlulugu: "Bu ham NormalizedEvent listesi, host/kullanici
-davranisi acisindan NE ANLAMA GELIYOR?" sorusuna cevap vermek.
+This layer answers: "What does this raw list of NormalizedEvents mean for
+host/user behavior?"
 
-Collector'dan farkli oldugu nokta: Collector formatla ilgilenir (Sysmon mi,
-pcap mi), Feature Extraction ise DOMAIN MANTIGIYLA ilgilenir (orn. "gece
-saatinde basarisiz login orani" gibi bir sinyal, guvenlik acisindan anlamli
-midir?). Bu ayrim ARCHITECTURE.md'de detayli gerekcelendirilmistir.
+Unlike the Collector, which handles formats (Sysmon, pcap, etc.), Feature
+Extraction handles domain logic: whether a signal such as the rate of failed
+logins at night is meaningful for security. See ARCHITECTURE.md for the
+rationale behind this separation.
 
-FAZ 3 REVIZYONU (bkz. docs/adr/0004-explicit-feature-window.md)
+PHASE 3 REVISION (see docs/adr/0004-explicit-feature-window.md)
 ------------------------------------------------------------------
-`extract()` imzasina `window_start`/`window_end` parametreleri eklendi.
-Faz 1'de bu parametreler yoktu; pencerenin event zaman damgalarindan
-turetilebilecegi varsayilmisti. Gercek implementasyonu yazarken bu
-varsayimin kirildigi ortaya cikti: bir host'un HIC event'i olmayabilir
-(orn. yeni provizyonlanmis, henuz gozlemlenmemis bir host) ve bu durumda
-turetilecek bir zaman damgasi yoktur -- oysa "bu host'ta bu pencerede
-hicbir aktivite gozlenmedi" basli basina anlamli bir ozellik vektorudur.
-Bu yuzden pencere, cagiran taraf (kim/ne zaman sorusunu bilen use-case
-katmani) tarafindan ACIKCA belirtilir; event listesi sadece o pencere
-icinde NE gozlemlendigini soyler.
+The `extract()` signature gained `window_start` and `window_end` parameters.
+Phase 1 assumed the window could be derived from event timestamps. During
+implementation, we found this assumption fails: a host may have no events
+(e.g. a newly provisioned, not yet observed host), so there is no timestamp
+to derive. Yet "no activity observed on this host during this window" is a
+meaningful feature vector. Therefore the calling use-case layer, which knows
+who and when, explicitly supplies the window; the event list says only what
+was observed within it.
 """
 
 from __future__ import annotations
@@ -33,12 +31,11 @@ from sentinelpath.core.models import HostFeatureVector, NormalizedEvent
 
 
 class FeatureExtractorPort(Protocol):
-    """NormalizedEvent listesinden HostFeatureVector ureten adapter sozlesmesi.
+    """Adapter contract for producing a HostFeatureVector from NormalizedEvents.
 
-    Tasarim notu: `extract()` bir host_id ile sinirlandirilmis calisir --
-    tum ortam icin tek seferde degil. Bu, Faz 3'te feature hesaplamasini
-    host bazinda paralellestirebilmemizi saglar (buyuk ortamlarda onemli
-    bir performans kaygisi).
+    Design note: `extract()` is scoped to one host, not the entire
+    environment. This allows feature calculations to be parallelized by
+    host in phase 3, which matters in large environments.
     """
 
     def extract(
@@ -48,22 +45,20 @@ class FeatureExtractorPort(Protocol):
         window_start: datetime,
         window_end: datetime,
     ) -> HostFeatureVector:
-        """Belirli bir host'a, belirli bir zaman penceresine ait
-        event'lerden davranissal ozellik vektorunu hesaplar.
+        """Calculate a behavioral feature vector from events for a host
+        and time window.
 
-        `events` listesi onceden bu host'a/pencereye filtrelenmis
-        olabilir ya da olmayabilir -- implementasyon kendi ic filtrelemesini
-        yapmalidir (bkz. RuleBasedFeatureExtractor).
+        The `events` list may or may not already be filtered for this host
+        and window; the implementation must filter it when needed (see
+        RuleBasedFeatureExtractor).
         """
         ...
 
     def feature_names(self) -> tuple[str, ...]:
-        """Bu extractor'in urettigi ozelliklerin isim listesini dondurur.
+        """Return the names of the features produced by this extractor.
 
-        Bu metod onemli: Prediction Model (Faz 6) hangi ozelliklerin
-        modele girdi oldugunu bilmeli, aksi halde model egitimi ile
-        inference arasinda 'feature drift' (ozellik uyusmazligi) hatasi
-        sessizce olusabilir -- production ML sistemlerinde en sik gorulen
-        hatalardan biridir.
+        The Prediction Model (phase 6) needs to know which features enter
+        the model; otherwise feature drift between training and inference
+        can occur silently, a common failure in production ML systems.
         """
         ...

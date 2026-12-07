@@ -4,10 +4,10 @@ from datetime import timedelta
 from sentinelpath.collector.infrastructure.pcap_adapter import PcapFileCollector
 from sentinelpath.orchestration.pipeline_orchestrator import PipelineConfig, PipelineOrchestrator
 
-# --- KENDI IP'LERINIZLE DEGISTIRIN ---
+# --- REPLACE WITH YOUR IP ADDRESSES ---
 ATTACKER = "192.168.56.1"
 WIN10 = "192.168.56.101"
-WINSERVER22 = "192.168.56.102"   # gercek IP'yi yazin
+WINSERVER22 = "192.168.56.102"   # Set the actual IP address.
 
 project_root = Path(__file__).resolve().parent.parent
 
@@ -16,12 +16,12 @@ collector2 = PcapFileCollector(pcap_path=str(project_root / "scripts" / "hop2_wi
 
 events = collector1.collect() + collector2.collect()
 
-print(f"Toplam {len(events)} event bulundu.\n")
+print(f"Found {len(events)} events in total.\n")
 for e in events:
-    print(f"  {e.source_host} -> {e.target_host}  {e.raw_action}  teknik={e.mitre_technique_id}")
+    print(f"  {e.source_host} -> {e.target_host}  {e.raw_action}  technique={e.mitre_technique_id}")
 
 if not events:
-    raise SystemExit("Hic event bulunamadi -- pcap dosya yollarini/IP'leri kontrol edin.")
+    raise SystemExit("No events found. Check the pcap file paths and IP addresses.")
 
 window_start = min(e.timestamp for e in events) - timedelta(minutes=5)
 window_end = max(e.timestamp for e in events) + timedelta(minutes=5)
@@ -45,12 +45,12 @@ report = orchestrator.run(
     baseline_window_end=window_end,
 )
 
-print("\n--- TAHMIN SONUCU (GERCEK VERIYLE) ---")
+print("\n--- PREDICTION RESULTS (REAL DATA) ---")
 if not report.risk_scores:
-    print("  Hic tahmin uretilmedi -- muhtemelen ATTACKER'dan baslayan bir yol bulunamadi.")
+    print("  No predictions were generated; no path may have been found from the attacker.")
 for rs in report.risk_scores:
-    print(f"  skor={rs.score:5.1f}  hedef={rs.target_node:15s}  teknik={rs.technique_id:12s}  olasilik={rs.probability:.2f}  baseline_guveni={rs.baseline_confidence}")
+    print(f"  score={rs.score:5.1f}  target={rs.target_node:15s}  technique={rs.technique_id:12s}  probability={rs.probability:.2f}  baseline_confidence={rs.baseline_confidence}")
 
-print("\n--- ONERILER ---")
+print("\n--- RECOMMENDATIONS ---")
 for rec in report.recommendations:
     print(f"  [{rec.mitigation_id}] {rec.action}")

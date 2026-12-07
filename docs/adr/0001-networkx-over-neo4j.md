@@ -1,53 +1,57 @@
-# ADR 0001: Graf katmani icin NetworkX (Neo4j degil)
+# ADR 0001: NetworkX for the Graph Layer
 
-**Durum:** Kabul edildi
-**Tarih:** Faz 1
-**Baglam:** Graph Builder katmani (bkz. ARCHITECTURE.md)
+**Status:** Accepted
+**Date:** Phase 1
+**Context:** Graph Builder layer (see ARCHITECTURE.md)
 
-## Karar
+## Decision
 
-MVP ve ongorulebilir sonraki fazlar (Faz 8'e kadar) icin attack graph
-temsili NetworkX (in-memory Python graf kutuphanesi) ile yapilacaktir.
-Neo4j gibi dedike bir graf veritabani KULLANILMAYACAKTIR.
+Use NetworkX, an in-memory Python graph library, to represent attack graphs
+through the MVP and planned phases up to Phase 8. Do not use a dedicated graph
+database such as Neo4j at this stage.
 
-## Gerekce
+## Rationale
 
-| Kriter | NetworkX | Neo4j |
+| Criterion | NetworkX | Neo4j |
 |---|---|---|
-| Kurulum karmasikligi | Sifir (pip install) | Ayri servis, Docker container |
-| MVP veri hacmi (yuzlerce host) | Rahat yeterli | Gereksiz overhead |
-| Persistans | Yok (manuel serialize) | Native |
-| Concurrent yazma | Zayif | Guclu |
-| Python algoritma ekosistemi | Native (shortest_path, centrality hazir) | Cypher sorgusu gerekir |
-| Olceklenebilirlik (100k+ node) | Zayiflar | Guclu |
+| Setup | Simple pip install | Separate service/container |
+| MVP scale (hundreds of hosts) | Sufficient | Unnecessary overhead |
+| Persistence | Must be implemented | Built in |
+| Concurrent writes | Limited | Strong |
+| Python algorithms | Native algorithms available | Requires Cypher queries |
+| Scale (100k+ nodes) | Performance may degrade | Strong |
 
-Bu asamada projenin en buyuk riski "veritabani olceklenmiyor" degil,
-"deterministik graf akil yurutme + olasiliksal tahmin ayrimi dogru
-tasarlanmis mi" sorusudur. Neo4j kurmak bu asamada erken optimizasyondur
-(premature optimization) ve gelistirme hizini dusurur.
+The largest current risk is whether deterministic graph reasoning and
+probabilistic prediction are separated correctly, not database scalability.
+Adding Neo4j now would be premature optimization and slow development.
 
-## Sonuclar
+## Consequences
 
-- **Olumlu:** Hizli iterasyon, harici servis bagimliligi yok, NetworkX'in
-  hazir algoritma kutuphanesi (shortest_path, all_simple_paths,
-  betweenness_centrality vb.) Attack Path Engine'i hizlandirir.
-- **Olumsuz:** Graf persistans'i (uygulama yeniden baslatildiginda
-  kaybolmamasi) manuel olarak cozulmelidir (Faz 4'te ele alinacak --
-  muhtemel cozum: periyodik pickle/JSON serialize + SQLite'a yazma).
-- **Riskler:** Node/edge sayisi cok buyurse (>50k-100k) performans
-  duser. Bu senaryo Faz 9-10 (Dashboard/Deployment) tartismasinda
-  yeniden degerlendirilecektir.
+- **Benefits:** Fast iteration, no external service, and ready-made NetworkX
+  algorithms (such as `shortest_path`, `all_simple_paths`, and
+  `betweenness_centrality`) simplify the Attack Path Engine.
+- **Costs:** Graph persistence must be implemented separately. Phase 4 will
+  consider periodic serialization to SQLite.
+- **Risks:** Performance may degrade above roughly 50k–100k nodes or edges.
+  Reassess during deployment planning.
 
-## Yeniden Degerlendirme Tetikleyicileri
+## Revisit This Decision If
 
-Bu karar asagidaki durumlardan biri gerceklestiginde yeniden gozden
-gecirilmelidir:
-1. Tek bir attack graph'ta 50.000+ node ihtiyaci ortaya cikarsa.
-2. Coklu es zamanli yazici (concurrent writer) ihtiyaci dogarsa
-   (orn. birden fazla collector instance'i ayni graf'a yaziyorsa).
-3. Graf sorgu gecikmesi (latency) API SLA'sini ihlal etmeye baslarsa.
+Reconsider if a graph needs more than 50,000 nodes, concurrent writers are
+required, or graph query latency begins to violate the API's service-level
+requirements. The Hexagonal Architecture allows a Neo4j adapter to replace the
+infrastructure implementation without changing the contract in
+`graph_builder/domain/ports.py`.
 
-Bu tetikleyicilerden biri gerceklestiginde, `graph_builder/domain/ports.py`
-sozlesmesi DEGISMEDEN sadece `infrastructure/` katmaninda yeni bir
-Neo4j adapter'i yazilarak gecis yapilabilir -- bu ADR'nin Hexagonal
-Architecture kararindan aldigi somut fayda budur.
+## Additional Decision Context
+
+NetworkX requires only a pip installation and offers Python-native algorithms,
+including `shortest_path`, `all_simple_paths`, and
+`betweenness_centrality`. Neo4j would require a separate service/container and
+Cypher queries. Persistence is the main capability NetworkX lacks; it must be
+implemented explicitly. The possible Phase 4 approach was periodic pickle/JSON
+serialization with SQLite. The original reassessment horizon was Phases 9-10.
+
+The 50,000-node trigger is an operational threshold, not a claim that all
+larger graphs fail. Reassess as well if concurrent collectors need to write to
+one graph or graph-query latency breaches the API service-level objective.

@@ -1,12 +1,12 @@
 from sentinelpath.collector.infrastructure.pcap_adapter import PcapFileCollector
 
-# Dosya adi Wireshark'ta ne kaydettiyseniz onu yazin
+# Set this to the filename you saved in Wireshark.
 collector = PcapFileCollector(pcap_path="hadi.pcap")
 events = collector.collect()
 
-print(f"{len(events)} event bulundu:\n")
+print(f"Found {len(events)} events:\n")
 for e in events:
-    print(f"{e.source_host} -> {e.target_host}  {e.raw_action}  teknik={e.mitre_technique_id}")
+    print(f"{e.source_host} -> {e.target_host}  {e.raw_action}  technique={e.mitre_technique_id}")
     print(f"   metadata: {e.metadata}")
 
 
@@ -16,7 +16,7 @@ from sentinelpath.feature_extraction.infrastructure.rule_based_extractor import 
 from sentinelpath.graph_builder.infrastructure.networkx_adapter import NetworkXGraphBuilder
 from datetime import datetime, timezone
 
-# --- Faz 4: ham event'leri graf'a indirge (asil "ozet" burasi) ---
+# --- Phase 4: reduce raw events to a graph (the main summary) ---
 known_hosts = sorted({e.source_host for e in events} | {e.target_host for e in events if e.target_host})
 
 extractor = RuleBasedFeatureExtractor(business_hours_start=8, business_hours_end=18)
@@ -27,7 +27,7 @@ feature_vectors = [extractor.extract(h, events, window_start, window_end) for h 
 builder = NetworkXGraphBuilder()
 snapshot = builder.build(events=events, feature_vectors=feature_vectors)
 
-print(f"\n--- OZET (Graf) --- {len(snapshot.nodes)} host, {len(snapshot.edges)} iliski\n")
+print(f"\n--- GRAPH SUMMARY --- {len(snapshot.nodes)} hosts, {len(snapshot.edges)} relationships\n")
 for edge in snapshot.edges:
     print(f"{edge.source_node} -> {edge.target_node}  [{edge.relation.value}]  "
-          f"gozlem={edge.weight:.0f}  teknik={edge.mitre_technique_ids or '-'}")
+          f"observations={edge.weight:.0f}  technique={edge.mitre_technique_ids or '-'}")

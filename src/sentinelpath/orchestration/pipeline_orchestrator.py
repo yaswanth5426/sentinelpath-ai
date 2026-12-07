@@ -2,17 +2,14 @@
 orchestration.pipeline_orchestrator
 ======================================
 
-Faz 2-8'de yazilan TUM pipeline asamalarini zincirleyen tek bir
-kullanim-durumu (use-case) sinifi. Bu, `scripts/demo_end_to_end.py`'de
-prosedurel olarak yapilan isin, gercek bir uygulamadan (Faz 9'daki
-FastAPI katmani) cagrilabilecek, resmi bir siniftir.
+Use-case class that connects all pipeline stages built in phases 2-8.
+It formalizes the procedural work in `scripts/demo_end_to_end.py` as a
+class callable from a real application (the FastAPI layer in phase 9).
 
-BILEREK HICBIR WEB FRAMEWORK'UNE (FastAPI, Flask, vb.) BAGIMLI DEGILDIR
--- bkz. ADR 0011. Bu, bu sinifin:
-  1. Bu sandbox'ta (fastapi/pydantic kurulu olmadan) TAM olarak test
-     edilebilmesini,
-  2. Ileride FastAPI disinda baska bir arayuzden (CLI, Slack bot, baska
-     bir web framework) de kullanilabilmesini saglar.
+It intentionally has no web-framework dependency (FastAPI, Flask, etc.;
+see ADR 0011). This allows the class to be fully tested in this
+environment without FastAPI/Pydantic and used through other interfaces
+such as a CLI, Slack bot, or another web framework.
 """
 
 from __future__ import annotations
@@ -45,11 +42,11 @@ from sentinelpath.risk_scoring.infrastructure.config_based_risk_scoring import (
 
 @dataclass(frozen=True)
 class PipelineConfig:
-    """Orchestrator'in tum alt-bilesenlerine iletilen tek bir
-    konfigurasyon nesnesi. Her alanin varsayilani, ilgili fazda
-    belirlenen varsayilanla AYNIDIR (bkz. config/settings.py) -- burada
-    tekrarlanmasinin nedeni, bu sinifin pydantic-settings'e bagimli
-    OLMAMASIDIR (bkz. ADR 0011, framework-bagimsizlik gerekcesi).
+    """Configuration object passed to all orchestrator components. Each
+    field uses the default established in its phase (see
+    config/settings.py). Defaults are repeated here so this class does not
+    depend on pydantic-settings (see the framework independence rationale
+    in ADR 0011).
     """
 
     business_hours_start: int = 8
@@ -64,11 +61,11 @@ class PipelineConfig:
 
 
 class PipelineOrchestrator:
-    """Faz 3-8 arasindaki tum adapter'lari kurar ve zincirler.
+    """Construct and connect all adapters from phases 3-8.
 
-    Constructor'da TUM adapter'lara ACIK parametreler verilir (Faz 3/5/7
-    dosyalarindaki "lazy settings" prensibiyle ayni) -- boylece bu sinif
-    pydantic-settings kurulu olmadan da ornoklenebilir ve test edilebilir.
+    All adapters receive explicit parameters in the constructor, following
+    the lazy settings principle used in phases 3/5/7. This lets the class
+    be instantiated and tested without pydantic-settings.
     """
 
     def __init__(self, config: PipelineConfig | None = None) -> None:
@@ -103,12 +100,11 @@ class PipelineOrchestrator:
         baseline_window_start: datetime,
         baseline_window_end: datetime,
     ) -> SentinelPathReport:
-        """Faz 3'ten Faz 8'e kadar tum pipeline'i calistirir.
+        """Run the pipeline from phase 3 through phase 8.
 
-        `known_hosts`, feature vektoru cikarilacak host kimliklerinin
-        listesidir (bkz. ADR 0005 -- Graph Builder'in node envanteri
-        icin bu listeye ihtiyaci vardir, hic disa baglantisi olmayan
-        host'lar bile graf'ta yer almalidir).
+        `known_hosts` lists the host IDs for feature extraction (see ADR
+        0005). The Graph Builder needs this node inventory so that even
+        hosts with no outgoing connections appear in the graph.
         """
 
         feature_vectors = [
@@ -140,12 +136,12 @@ class PipelineOrchestrator:
         )
 
     def _predict_safely(self, candidate_paths: list, start_node: str) -> PredictionResult:
-        """WeightedMarkovPredictionModel.predict() BOS bir liste ile
-        cagrilirsa ValueError firlatir (bkz. Faz 6) -- bu, saldirganin
-        yapisal olarak HICBIR sonraki adiminin olmadigi (izole bir host,
-        veya graf'ta hic cikis edge'i olmayan bir node) gecerli ve
-        gerceklesebilir bir durumdur. Bu metod bu durumu YAKALAR ve
-        bos (ama gecerli) bir PredictionResult doner -- hata firlatmaz.
+        """WeightedMarkovPredictionModel.predict() raises ValueError
+        when called with an empty list (see phase 6). An attacker having
+        no structurally possible next step (an isolated host or a node
+        with no outgoing graph edge) is valid and can occur in practice.
+        This method handles that case and returns an empty but valid
+        PredictionResult instead of raising an error.
         """
 
         if not candidate_paths:

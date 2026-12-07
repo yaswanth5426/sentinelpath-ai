@@ -1,23 +1,21 @@
-"""
-risk_scoring.domain.ports
+"""risk_scoring.domain.ports
 ============================
 
-Bu katman bilerek Prediction Model'den AYRI tutulmustur. Risk skorlama
-formulu (probability x asset_criticality x technique_severity) kurum-
-spesifik degerlendirmeler icerir -- "bu host ne kadar kritik?" sorusunun
-cevabi bir bankada ile bir e-ticaret sirketinde farklidir.
+This layer is intentionally separate from the Prediction Model. The risk
+formula (probability x asset_criticality x technique_severity) includes
+organization-specific judgments: how critical a host is differs between,
+for example, a bank and an e-commerce company.
 
-Bu ayrimin faydasi: bir kurum kendi kritiklik agirliklarini degistirmek
-istediginde (orn. "bizde credential access, domain admin host'ta lateral
-movement'tan daha kritik"), SADECE bu katmanin infrastructure adapter'ini
-degistirir -- Prediction Model'i yeniden egitmeye gerek kalmaz.
+This separation lets an organization change its criticality weights (for
+example, deciding credential access is more critical than lateral movement
+on a domain admin host) by changing only this layer's infrastructure
+adapter; the Prediction Model does not need to be retrained.
 
-FAZ 7 REVIZYONU (bkz. docs/adr/0010-risk-score-baseline-confidence.md)
+PHASE 7 REVISION (see docs/adr/0010-risk-score-baseline-confidence.md)
 ---------------------------------------------------------------------------
-`score()` imzasina opsiyonel `baseline_profiles` parametresi eklendi --
-RiskScore artik (ana formule DAHIL OLMADAN, ayri bir baglam alani
-olarak) baseline confidence'i da tasiyabiliyor.
-"""
+The `score()` signature gained an optional `baseline_profiles` parameter.
+RiskScore can now carry baseline confidence as separate context, without
+including it in the main formula."""
 
 from __future__ import annotations
 
@@ -32,17 +30,16 @@ class RiskScoringPort(Protocol):
         prediction: PredictionResult,
         baseline_profiles: list[BaselineProfile] | None = None,
     ) -> list[RiskScore]:
-        """Bir tahmin sonucundaki her teknik icin risk skoru hesaplar.
+        """Calculate a risk score for each technique in a prediction.
 
-        `baseline_profiles` saglanirsa, ilgili node'un confidence degeri
-        RiskScore.baseline_confidence alanina (BAGLAM olarak, formule
-        dahil edilmeden) eklenir.
+        If `baseline_profiles` is provided, the node confidence is added
+        to RiskScore.baseline_confidence as context, not as part of the formula.
         """
         ...
 
     def asset_criticality(self, node_id: str) -> float:
-        """Belirli bir node'un kurumsal kritiklik degerini (0.0-1.0)
-        dondurur. MVP'de statik bir konfigurasyon dosyasindan (config/)
-        okunur; ileride CMDB/varlik envanteri entegrasyonuna genisletilebilir.
+        """Return the organizational criticality value (0.0-1.0) for a
+        node. The MVP reads it from a static configuration file (config/);
+        this can later be extended to integrate with a CMDB or asset inventory.
         """
         ...

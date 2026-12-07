@@ -1,20 +1,18 @@
-# Katkida Bulunma
+# Contributing
 
-SentinelPath AI, acik kaynak bir arastirma platformu olarak
-tasarlanmistir. Katkida bulunmadan once:
+SentinelPath AI is an open-source research platform. Before contributing:
 
-1. **Mimari kararlari okuyun.** Bircok "neden boyle?" sorusunun cevabi
-   zaten [ARCHITECTURE.md](ARCHITECTURE.md) ve [`docs/adr/`](docs/adr/)
-   klasorunde gerekceli olarak yazilidir.
-2. **Gelistirme felsefesini takip edin.** Her yeni ozellik/modul icin:
-   problemi analiz edin, alternatifleri karsilastirin, secilen
-   yaklasimi gerekcelendirin, unit test yazin. Bkz. ARCHITECTURE.md
-   bolum 1.
-3. **Port sozlesmelerini (domain/ports.py) degistiriyorsaniz, bir ADR
-   ekleyin.** Bu projede port revizyonlari SIK gorulur (bkz. ADR
-   0004-0010) -- onemli olan bunun GEREKCELI ve KAYITLI yapilmasidir.
+1. **Read the architecture decisions.** Many "why is it built this way?"
+   questions are answered in [ARCHITECTURE.md](ARCHITECTURE.md) and the
+   [`docs/adr/`](docs/adr/) directory.
+2. **Follow the development approach.** For each new feature or module,
+   analyze the problem, compare alternatives, explain the selected approach,
+   and add unit tests. See section 1 of ARCHITECTURE.md.
+3. **Add an ADR when changing port contracts** (`domain/ports.py`). Port
+   revisions are common in this project (see ADRs 0004–0010); record the
+   rationale for each change.
 
-## Yerel Gelistirme Kurulumu
+## Local Development Setup
 
 ```bash
 git clone <repo-url>
@@ -26,24 +24,22 @@ mypy src
 node tests/dashboard/test_app_pure_functions.js
 ```
 
-## Pull Request Kontrol Listesi
+## Pull Request Checklist
 
-- [ ] `pytest` tum testleri geciyor
-- [ ] `ruff check` temiz
-- [ ] Yeni bir port sozlesmesi degisikligi varsa, bir ADR eklendi
-  (`docs/adr/NNNN-kisa-baslik.md`)
-- [ ] README.md'deki Faz Haritasi / Kullanim bolumu (gerekiyorsa)
-  guncellendi
-- [ ] CI (`.github/workflows/ci.yml`) yesil
+- [ ] All tests pass with `pytest`
+- [ ] `ruff check` passes
+- [ ] An ADR is added if a port contract changes (`docs/adr/NNNN-short-title.md`)
+- [ ] The phase map or usage section in README.md is updated when needed
+- [ ] CI is green (`.github/workflows/ci.yml`)
 
-## Docker ile Calistirma
+## Run with Docker
 
 ```bash
 docker compose up --build
 # http://localhost:8000/dashboard/
 ```
 
-## Sorular
+## Questions
 
-Bir mimari karar hakkinda emin degilseniz, once `docs/adr/` klasorune
-bakin -- benzer bir karar zaten alinmis ve gerekcelendirilmis olabilir.
+If you are unsure about an architectural decision, check `docs/adr/` first; a
+similar decision may already have been made and documented.

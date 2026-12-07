@@ -1,10 +1,8 @@
-"""
-tests.test_rule_based_extractor
-==================================
+"""tests.test_rule_based_extractor
+=================================
 
-Bu testler tamamen stdlib'e dayanir (RuleBasedFeatureExtractor'a acik
-business_hours parametreleri vererek pydantic-settings bagimliligindan
-kacinilir -- bkz. sinifin __init__ metodundaki lazy-import yorumu).
+These tests use explicit business-hours parameters to avoid requiring
+pydantic-settings, following the same approach as phase 3.
 """
 
 from __future__ import annotations
@@ -23,7 +21,7 @@ WINDOW_END = datetime(2026, 1, 2, 0, 0, tzinfo=UTC)
 def _event(**overrides) -> NormalizedEvent:
     defaults = dict(
         event_id="e",
-        timestamp=datetime(2026, 1, 1, 10, 0, tzinfo=UTC),  # business hours icinde
+        timestamp=datetime(2026, 1, 1, 10, 0, tzinfo=UTC),  # during business hours
         source=EventSource.ENDPOINT,
         source_host="host-a",
         target_host="host-b",
@@ -37,7 +35,7 @@ def _event(**overrides) -> NormalizedEvent:
 
 
 def _extractor() -> RuleBasedFeatureExtractor:
-    # business_hours = 08:00-18:00 (acik parametre, pydantic-settings gerekmez)
+    # business_hours = 08:00-18:00 (explicit parameters; pydantic-settings is not required)
     return RuleBasedFeatureExtractor(business_hours_start=8, business_hours_end=18)
 
 
@@ -58,7 +56,7 @@ def test_events_outside_window_are_excluded() -> None:
     outside_event = _event(timestamp=datetime(2025, 12, 1, 10, 0, tzinfo=UTC))
 
     vector = extractor.extract("host-a", [outside_event], WINDOW_START, WINDOW_END)
-    assert vector.distinct_users_count == 0  # pencere disinda oldugu icin sayilmamali
+    assert vector.distinct_users_count == 0  # Outside the window; do not count
 
 
 def test_events_for_other_hosts_are_excluded() -> None:
@@ -74,8 +72,8 @@ def test_distinct_users_and_targets_are_counted_correctly() -> None:
     events = [
         _event(user="alice", target_host="host-b"),
         _event(user="bob", target_host="host-c"),
-        _event(user="alice", target_host="host-b"),  # tekrar -- tekil sayilmali
-        _event(user=None, target_host=None),  # eksik alanlar sayilmamali
+        _event(user="alice", target_host="host-b"),  # duplicate; count only once
+        _event(user=None, target_host=None),  # missing fields should not be counted
     ]
 
     vector = extractor.extract("host-a", events, WINDOW_START, WINDOW_END)
@@ -89,25 +87,24 @@ def test_failed_auth_ratio_only_counts_auth_events_with_known_outcome() -> None:
         _event(source=EventSource.AUTH, metadata={"outcome": "failure"}),
         _event(source=EventSource.AUTH, metadata={"outcome": "failure"}),
         _event(source=EventSource.AUTH, metadata={"outcome": "success"}),
-        _event(source=EventSource.AUTH, metadata={}),  # outcome yok -> sayilmaz
+        _event(source=EventSource.AUTH, metadata={}),  # no outcome -> not counted
         _event(
             source=EventSource.ENDPOINT, metadata={"outcome": "failure"}
-        ),  # AUTH degil -> sayilmaz
+        ),  # Not AUTH; do not count
     ]
 
     vector = extractor.extract("host-a", events, WINDOW_START, WINDOW_END)
-    # Paydaya sadece outcome bilgisi olan 3 AUTH event'i girer, 2'si failure -> 2/3
+    # Only AUTH events with outcome enter the denominator: two failures out of three
     assert abs(vector.failed_auth_ratio - (2 / 3)) < 1e-9
 
 
 def test_failed_auth_ratio_is_zero_not_error_when_no_signal() -> None:
-    """'Sinyal yok' durumunun 0.0 donmesi -- ama bunun 'hep basarili'
-    anlamina GELMEDIGI, extractor'in docstring'inde acikca belirtilmistir.
-    Bu test sadece CRASH ETMEDIGINI ve 0.0 dondugunu dogrular.
-    """
+    """The no-signal case returns 0.0, but that does not mean always successful.
+    The extractor docstring explains this; verify the method does not crash
+    and returns 0.0."""
 
     extractor = _extractor()
-    events = [_event(source=EventSource.ENDPOINT)]  # hic AUTH event'i yok
+    events = [_event(source=EventSource.ENDPOINT)]  # no AUTH events
 
     vector = extractor.extract("host-a", events, WINDOW_START, WINDOW_END)
     assert vector.failed_auth_ratio == 0.0
@@ -116,10 +113,10 @@ def test_failed_auth_ratio_is_zero_not_error_when_no_signal() -> None:
 def test_off_hours_activity_ratio() -> None:
     extractor = _extractor()  # business hours: 08-18
     events = [
-        _event(timestamp=datetime(2026, 1, 1, 10, 0, tzinfo=UTC)),  # 10:00 -> is saati
+        _event(timestamp=datetime(2026, 1, 1, 10, 0, tzinfo=UTC)),  # 10:00 -> business hours
         _event(timestamp=datetime(2026, 1, 1, 3, 0, tzinfo=UTC)),  # 03:00 -> off-hours
         _event(timestamp=datetime(2026, 1, 1, 22, 0, tzinfo=UTC)),  # 22:00 -> off-hours
-        _event(timestamp=datetime(2026, 1, 1, 14, 0, tzinfo=UTC)),  # 14:00 -> is saati
+        _event(timestamp=datetime(2026, 1, 1, 14, 0, tzinfo=UTC)),  # 14:00 -> business hours
     ]
 
     vector = extractor.extract("host-a", events, WINDOW_START, WINDOW_END)
@@ -131,8 +128,8 @@ def test_observed_techniques_are_unique_and_sorted() -> None:
     events = [
         _event(mitre_technique_id="T1021.001"),
         _event(mitre_technique_id="T1078"),
-        _event(mitre_technique_id="T1021.001"),  # tekrar
-        _event(mitre_technique_id=None),  # bilinmiyor -> disarida
+        _event(mitre_technique_id="T1021.001"),  # Duplicate event
+        _event(mitre_technique_id=None),  # unknown -> excluded
     ]
 
     vector = extractor.extract("host-a", events, WINDOW_START, WINDOW_END)
@@ -149,7 +146,7 @@ def test_feature_names_matches_documented_contract() -> None:
 
 def test_window_end_is_exclusive() -> None:
     extractor = _extractor()
-    boundary_event = _event(timestamp=WINDOW_END)  # tam pencere sonu -> haric tutulmali
+    boundary_event = _event(timestamp=WINDOW_END)  # Exclude the exact window end
 
     vector = extractor.extract("host-a", [boundary_event], WINDOW_START, WINDOW_END)
     assert vector.distinct_users_count == 0

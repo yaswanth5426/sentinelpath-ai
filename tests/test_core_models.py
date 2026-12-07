@@ -1,21 +1,18 @@
-"""
-tests.test_core_models
+"""tests.test_core_models
 =======================
 
-FAZ 1 KAPSAMI ICIN TEST FELSEFESI
+PHASE 1 SCOPE AND TESTING APPROACH
 -----------------------------------
-Bu fazda henuz is mantigi (business logic) yok -- sadece mimari iskelet.
-Bu yuzden bu testler "bir algoritma dogru mu calisiyor" sorusunu degil,
-"mimarinin temel sozlesmesi (core.models) gecerli ve tutarli mi" sorusunu
-sinar. Bu, sonraki her fazin uzerine insa edecegi zemini dogrular.
+This phase has no business logic yet, only the architectural skeleton.
+These tests therefore check whether the core architectural contract
+(core.models) is valid and consistent, rather than whether an algorithm
+works. They verify the foundation on which later phases are built.
 
-Ozellikle iki seyi dogrulanir:
-  1. Her domain tipi, tanimlandigi haliyle gercekten ornoklenebilir mi
-     (import hatalari, tip hatalari yok mu)?
-  2. Immutability (frozen=True) gercekten zorlaniyor mu? Bu, "core/models.py"
-     dosyasinin ust kisminda anlatilan mimari garantinin (bir nesnenin
-     pipeline asamalari arasinda yanlislikla degistirilememesi) kod
-     seviyesinde dogru calistigini kanitlar.
+In particular, they verify:
+  1. Each domain type can be instantiated as defined (no import or type errors).
+  2. Immutability (`frozen=True`) is enforced, proving that the architectural
+     guarantee described at the top of core/models.py (objects cannot be
+     changed accidentally between pipeline stages) works in code.
 """
 
 from __future__ import annotations
@@ -56,7 +53,7 @@ def test_normalized_event_can_be_constructed() -> None:
         mitre_technique_id="T1021.001",
     )
     assert event.source is EventSource.ENDPOINT
-    assert event.metadata == {}  # default_factory dogru calisiyor mu
+    assert event.metadata == {}  # Verify default_factory works
 
 
 def test_normalized_event_is_immutable() -> None:
@@ -86,9 +83,9 @@ def test_attack_graph_snapshot_holds_typed_edges() -> None:
 
 
 def test_candidate_path_has_no_probability_field() -> None:
-    """Mimari garanti testi: CandidatePath'in olasilik alani OLMAMALIDIR
-    (bkz. docs/adr/0002). Bu test, ileride birisi yanlislikla bu alani
-    eklerse kirilarak mimari sinirin ihlal edildigini erken haber verir.
+    """Architectural guarantee: CandidatePath must not have a probability
+    field (see docs/adr/0002). If someone adds one accidentally, this test
+    fails early and reports the boundary violation.
     """
 
     path = CandidatePath(
@@ -156,7 +153,7 @@ def test_host_feature_vector_and_baseline_profile_defaults() -> None:
         failed_auth_ratio=0.1,
         off_hours_activity_ratio=0.05,
     )
-    assert vector.observed_techniques == ()  # default_factory=tuple dogru mu
+    assert vector.observed_techniques == ()  # Verify default_factory=tuple
 
     profile = BaselineProfile(
         node_id="host-a",

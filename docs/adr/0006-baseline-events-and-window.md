@@ -1,64 +1,64 @@
-# ADR 0006: BaselineBehaviorPort.recompute() imzasinin AttackGraphSnapshot yerine ham event+pencere almasi
+# ADR 0006: Compute Baselines from Raw Events and an Explicit Window
 
-**Durum:** Kabul edildi
-**Tarih:** Faz 5
-**Baglam:** `baseline_behavior/domain/ports.py` (Faz 1'de tanimlanmisti)
+**Status:** Accepted
+**Date:** Phase 5
+**Context:** `baseline_behavior/domain/ports.py`
 
-## Karar
+## Decision
+
+Change `BaselineBehaviorPort.recompute()` to accept raw `NormalizedEvent`
+values and explicit `window_start` and `window_end` values, instead of an
+`AttackGraphSnapshot`.
+
+## Rationale
+
+Baseline calculations need event timestamps. Graph edges contain only source,
+target, relation, and weight, so they cannot provide typical active hours or
+preserve the day boundaries needed to distinguish a recurring connection from
+a one-time event. Explicit window boundaries also make confidence calculations
+clear and consistent with ADR 0004.
+
+## Consequences
+
+Baseline Behavior and Feature Extraction now use the same raw event source and
+explicit time-window pattern. Recompute may receive a large multi-day event
+list; the current implementation uses standard-library collections, but large
+deployments may need performance review.
+
+## General Lesson
+
+Aggregated types such as `HostFeatureVector` and `AttackGraphSnapshot` can lose
+the detail needed by later stages. When designing a port, verify that its input
+still contains the required information.
+
+## Signature History and Detailed Rationale
+
+The Phase 1 signature accepted an `AttackGraphSnapshot`; the implemented
+signature accepts raw events and explicit boundaries:
 
 ```python
-# Faz 1 (eski):
-def recompute(self, graph: AttackGraphSnapshot) -> list[BaselineProfile]: ...
-
-# Faz 5 (yeni):
 def recompute(
-    self, events: list[NormalizedEvent], window_start: datetime, window_end: datetime
+    self, events: list[NormalizedEvent],
+    window_start: datetime, window_end: datetime,
 ) -> list[BaselineProfile]: ...
 ```
 
-## Gerekce
+This is the third example of a speculative port proving incomplete during
+implementation (see ADRs 0004 and 0005). There are two separate information
+needs. First, `typical_active_hours` requires event timestamps; `GraphEdge`
+contains no timestamps. Second, a typical peer means recurrence across
+multiple days. One `AttackGraphSnapshot` represents one aggregation window
+and cannot distinguish a peer contacted every day from one contacted once;
+`NormalizedEvent.timestamp` preserves the day boundaries.
 
-Bu, projede UCUNCU kez karsimiza cikan ayni desen (bkz. ADR 0004, ADR
-0005): Faz 1'de spekulatif tasarlanan bir port, implementasyonla
-sinandiginda eksik cikiyor.
+Explicit boundaries, rather than a `window_days` integer, follow ADR 0004 and
+make the requested confidence period unambiguous. The trade-off is that
+`recompute()` may receive a large multi-day event list (for example, 14 days
+of raw events). The MVP uses standard-library `Counter` and sets; performance
+should be revisited for larger deployments.
 
-Bu sefer sorun IKI KATMANLI:
-
-1. **`typical_active_hours` icin saat-duzeyinde veri gerekir.**
-   `AttackGraphSnapshot`'taki `GraphEdge` HICBIR zaman damgasi tasimaz --
-   sadece (source, target, relation, weight). Bir host'un "genelde
-   08:00-18:00 arasi aktif oldugu" bilgisini turetmek icin, o host'a
-   ait TUM event'lerin saat bilgisine erismek gerekir.
-
-2. **"Tipik" (typical) kelimesi COKLU GUN boyunca tekrar anlamina gelir.**
-   Tek bir `AttackGraphSnapshot`, TEK bir agregasyon penceresini temsil
-   eder (bkz. Faz 4). Bir host'un bir peer'e "her gun" mu yoksa "sadece
-   bir kez" mi baglandigini ayirt etmek icin, GUN SINIRLARINI koruyan
-   bir veri kaynagina ihtiyac var -- bu da yalnizca ham
-   `NormalizedEvent.timestamp` uzerinden mumkun.
-
-Ayni zamanda, Faz 3'teki ADR 0004 ile TUTARLILIK icin (window_days gibi
-bir tam sayi yerine) acik `window_start`/`window_end` kullanildi --
-guven (confidence) hesaplamasi icin "istenen pencere ne kadar gundu"
-sorusunun cevabi, event listesinden turetilmek yerine acikca verilir.
-
-## Sonuclar
-
-- **Olumlu:** Baseline Behavior artik Feature Extraction ile AYNI ham
-  veri kaynagina (NormalizedEvent + acik pencere) erisiyor -- pipeline
-  genelinde tutarli bir "ham veri erisimi" deseni olustu.
-- **Olumsuz:** `recompute()` artik potansiyel olarak COK BUYUK bir event
-  listesi alabilir (14 gunluk tum ham event'ler, tek bir gunluk
-  penceresi degil). Bu, ADR 0001'de bahsedilen "veri hacmi buyudukce"
-  senaryosunun ilk somut ornegidir -- Faz 5 implementasyonu bunu
-  stdlib ile (Counter, set) cozuyor, ama bu, ileride buyuk ortamlarda
-  performans acisindan yeniden degerlendirilebilecek bir noktadir.
-
-## Deseni Genelleme
-
-Uc ADR'de (0004, 0005, 0006) tekrarlanan ayni ders: **agregatlanmis
-tipler (HostFeatureVector, AttackGraphSnapshot), bir sonraki asamanin
-ihtiyaci olan GRANULERLIGI kaybeder.** Bundan sonraki her yeni port
-tasarlanirken, "bu port'un ihtiyaci olan bilgi, girdi tipinde gercekten
-MEVCUT MU, yoksa bir onceki asamanin agregasyonunda mi kayboldu?"
-sorusu ACIKCA sorulmalidir.
+The general lesson across ADRs 0004-0006 is that aggregate types such as
+`HostFeatureVector` and `AttackGraphSnapshot` can discard granularity needed
+by later stages. For every new port, verify explicitly that its input still
+contains the required information and that it was not lost in an earlier
+aggregation.

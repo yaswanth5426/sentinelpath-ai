@@ -1,5 +1,9 @@
-"""LANLAuthCollector icin testler -- ADR 0014'teki uc katmanli
-siniflandirma mantiginin ve outcome normalizasyonunun dogrulanmasi."""
+"""tests.test_lanl_auth_adapter
+============================
+
+Tests for LANLAuthCollector and the three-layer classification and outcome
+normalization described in ADR 0014.
+"""
 
 import gzip
 from datetime import timedelta
@@ -57,7 +61,7 @@ def test_network_logon_without_cross_reference_gets_generic_technique(tmp_path: 
         auth_path, ["1,U1@DOM1,U1@DOM1,C1,C2,NTLM,Network,LogOn,Success"]
     )
 
-    events = LANLAuthCollector(str(auth_path)).collect()  # flow_index yok
+    events = LANLAuthCollector(str(auth_path)).collect()  # no flow_index
 
     assert events[0].mitre_technique_id == "T1021"
     assert events[0].raw_action == "network_logon:unclassified"
@@ -143,10 +147,9 @@ def test_outcome_fail_is_normalized_to_failure(tmp_path: Path) -> None:
 
 
 def test_failed_event_is_still_produced_not_dropped(tmp_path: Path) -> None:
-    """Basarisiz girisler Graph Builder tarafindan kenar OLUSTURMAZ
-    (bkz. networkx_adapter.py, outcome=='success' kontrolu), ama
-    Feature Extraction'in failed_auth_ratio'yu hesaplayabilmesi icin
-    event listesinden ATILMAMALIDIR."""
+    """Failed logins do not create Graph Builder edges (see the
+    outcome=='success' check in networkx_adapter.py), but they must remain
+    in the events so Feature Extraction can calculate failed_auth_ratio."""
     auth_path = tmp_path / "auth.txt.gz"
     _write_auth_gz(
         auth_path,

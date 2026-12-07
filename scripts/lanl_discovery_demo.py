@@ -2,13 +2,13 @@
 scripts/lanl_discovery_demo.py
 ================================
 
-Faz B / video demo hazirligi: LANL flows.txt verisinin gun 1-2
-penceresinde (saat 24-48), discovery_detection (T1046) modulunu
-GERCEKTEN calistirip, en guclu tarama sinyalini ureten host'u bulur.
+Phase B / video demo preparation: runs the discovery_detection (T1046)
+module on days 1–2 (hours 24–48) of LANL flows.txt and finds the host
+with the strongest scanning signal.
 
-ONEMLI: Bu secim REDTEAM.TXT'E HIC BAKMADAN yapilir -- sadece
-discovery_detection'in kendi istatistiksel esigine gore. redteam.txt
-kontrolu, secimden SONRA, ayri ve BILGI AMACLI bir adim olarak yapilir.
+IMPORTANT: The selection is made without consulting REDTEAM.TXT; it uses only
+the statistical threshold from discovery_detection. redteam.txt is checked
+afterward as a separate informational step.
 """
 
 import gzip
@@ -29,14 +29,14 @@ from sentinelpath.discovery_detection.infrastructure.scan_detector import (
 WINDOW_START = LANL_VIRTUAL_EPOCH + timedelta(days=1)
 WINDOW_END = LANL_VIRTUAL_EPOCH + timedelta(days=2)
 
-print("flows.txt okunuyor (gun 1-2, saat 24-48)...")
+print("Reading flows.txt (days 1–2, hours 24–48)...")
 flows_collector = LANLFlowsCollector("scripts/lanl_data/flows.txt.gz")
 flow_events = flows_collector.collect(
     since=WINDOW_START, until=WINDOW_END, progress_every_lines=2_000_000
 )
-print(f"  {len(flow_events)} flow event okundu")
+print(f"  Read {len(flow_events)} flow events")
 
-print("\nBaseline hesaplaniyor (Tukey IQR, ayni pencereden -- bkz. ADR 0015)...")
+print("\nComputing baseline (Tukey IQR, same window — see ADR 0015)...")
 baseline = InMemoryBaselineBehavior()
 baseline.recompute(flow_events, window_start=WINDOW_START, window_end=WINDOW_END)
 
@@ -47,20 +47,20 @@ for host in all_hosts:
     if profile is not None and profile.typical_max_targets_per_window is not None:
         baseline_profiles[host] = profile
 
-print(f"  {len(baseline_profiles)} host icin gecerli baseline profili var")
+print(f"  Valid baseline profiles for {len(baseline_profiles)} hosts")
 
-print("\ndiscovery_detection (T1046) calistiriliyor...")
+print("\nRunning discovery_detection (T1046)...")
 scanning_edges = detect_scanning(flow_events, baseline_profiles, window_minutes=5)
-print(f"  {len(scanning_edges)} OBSERVED_SCANNING kenari uretildi")
+print(f"  Generated {len(scanning_edges)} OBSERVED_SCANNING edges")
 
 if not scanning_edges:
-    print("\nHic tarama sinyali bulunamadi -- yedek plan: en yuksek fan-out.")
+    print("\nNo scanning signal found — falling back to the highest fan-out.")
     targets_per_host = defaultdict(set)
     for e in flow_events:
         if e.target_host:
             targets_per_host[e.source_host].add(e.target_host)
     best_host = max(targets_per_host, key=lambda h: len(targets_per_host[h]))
-    print(f"  Yedek secim: {best_host} ({len(targets_per_host[best_host])} farkli hedef)")
+    print(f"  Fallback selection: {best_host} ({len(targets_per_host[best_host])} distinct targets)")
 else:
     best_per_host = {}
     for edge in scanning_edges:
@@ -68,15 +68,15 @@ else:
             best_per_host[edge.source_node] = edge.weight
 
     ranked = sorted(best_per_host.items(), key=lambda kv: kv[1], reverse=True)
-    print("\nEn guclu tarama sinyaline sahip ilk 10 host:")
+    print("\nTop 10 hosts with the strongest scanning signals:")
     for host, ratio in ranked[:10]:
-        print(f"  {host}: oran={ratio:.2f}")
+        print(f"  {host}: ratio={ratio:.2f}")
 
     best_host = ranked[0][0]
-    print(f"\nSECILEN start_node (redteam.txt'e HIC bakilmadan): {best_host}")
+    print(f"\nSelected start_node (without consulting redteam.txt): {best_host}")
 
-# --- redteam.txt kontrolu -- SECIMDEN SONRA, secimi ETKILEMEDEN ---
-print("\n--- redteam.txt kontrolu (SADECE bilgi amacli) ---")
+# --- redteam.txt check -- AFTER selection, without influencing selection ---
+print("\n--- redteam.txt check (information only) ---")
 redteam_hits = []
 with gzip.open("scripts/lanl_data/redteam.txt.gz", "rt") as f:
     for line in f:
@@ -86,16 +86,16 @@ with gzip.open("scripts/lanl_data/redteam.txt.gz", "rt") as f:
             redteam_hits.append((event_time, user, src, dst))
 
 if redteam_hits:
-    print(f"  ESLESME: {best_host}, bu pencerede {len(redteam_hits)} bilinen saldiri olayinin KAYNAGI.")
+    print(f"  MATCH: {best_host} is the source of {len(redteam_hits)} known attack events in this window.")
     for t, user, src, dst in redteam_hits:
         print(f"    {t.isoformat()}  {user}  {src} -> {dst}")
 else:
-    print(f"  {best_host}, bu pencerede redteam.txt'te bir saldiri kaynagi olarak gorunmuyor.")
+    print(f"  {best_host} does not appear as an attack source in redteam.txt for this window.")
 
 #----------------------------------------------------------------------
-# Onceki script'in SONUNA ekleyin (redteam kontrolu blogundan sonra)
+# Append after the redteam check block in the previous script.
 
-print("\n--- GENISLETILMIS KONTROL: tum redteam kaynaklari nasil siralandi? ---")
+print("\n--- EXTENDED CHECK: how did all red-team sources rank? ---")
 redteam_sources_in_window = set()
 with gzip.open("scripts/lanl_data/redteam.txt.gz", "rt") as f:
     for line in f:
@@ -104,30 +104,30 @@ with gzip.open("scripts/lanl_data/redteam.txt.gz", "rt") as f:
         if WINDOW_START <= event_time <= WINDOW_END:
             redteam_sources_in_window.add(src)
 
-print(f"Bu pencerede {len(redteam_sources_in_window)} farkli redteam kaynak host'u var.")
+print(f"There are {len(redteam_sources_in_window)} distinct red-team source hosts in this window.")
 
 full_ranking = sorted(best_per_host.items(), key=lambda kv: kv[1], reverse=True)
 host_to_rank = {host: i + 1 for i, (host, _) in enumerate(full_ranking)}
 
 matches = [(h, host_to_rank.get(h)) for h in redteam_sources_in_window if h in host_to_rank]
-print(f"\nBunlardan {len(matches)} tanesi bizim discovery_detection siralamamizda da cikti:")
+print(f"\n{len(matches)} of these also appear in the discovery_detection ranking:")
 for host, rank in sorted(matches, key=lambda x: x[1]):
-    print(f"  {host}: siralamada #{rank} (toplam {len(full_ranking)} host arasinda)")
+    print(f"  {host}: rank #{rank} (among {len(full_ranking)} hosts)")
 
 #------------------------------------------------------------------------------------
 
-print("\n--- TESHIS: saldirgan host'un kendi verisi ne durumda? ---")
+print("\n--- DIAGNOSTICS: what does the attacker's own data show? ---")
 attacker_host = list(redteam_sources_in_window)[0]
 attacker_events = [e for e in flow_events if e.source_host == attacker_host]
 print(f"Host: {attacker_host}")
-print(f"  Bu pencerede kac flow event'i var: {len(attacker_events)}")
+print(f"  Flow events in this window: {len(attacker_events)}")
 
 attacker_profile = baseline.get_profile(attacker_host)
 if attacker_profile is None:
-    print("  Baseline profili: HIC OLUSMADI")
+    print("  Baseline profile: NOT CREATED")
 elif attacker_profile.typical_max_targets_per_window is None:
-    print("  Baseline profili var ama typical_max_targets_per_window: None (yetersiz varyasyon/veri)")
+    print("  Baseline profile exists, but typical_max_targets_per_window is None (insufficient variation/data)")
 else:
     print(f"  typical_max_targets_per_window: {attacker_profile.typical_max_targets_per_window:.2f}")
     attacker_targets = {e.target_host for e in attacker_events if e.target_host}
-    print(f"  Bu pencerede gozlemlenen FARKLI hedef sayisi: {len(attacker_targets)}")
+    print(f"  Distinct targets observed in this window: {len(attacker_targets)}")

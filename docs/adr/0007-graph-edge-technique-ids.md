@@ -1,44 +1,42 @@
-# ADR 0007: GraphEdge'e mitre_technique_ids alani eklenmesi
+# ADR 0007: Store MITRE Technique IDs on Graph Edges
 
-**Durum:** Kabul edildi
-**Tarih:** Faz 6
-**Baglam:** `core/models.py` GraphEdge (Faz 1'de tanimlanmisti, Faz 4'te dolduruluyordu)
+**Status:** Accepted
+**Date:** Phase 6
+**Context:** `GraphEdge` in `core/models.py`
 
-## Karar
+## Decision
 
-```python
-@dataclass(frozen=True)
-class GraphEdge:
-    source_node: str
-    target_node: str
-    relation: RelationType
-    weight: float = 1.0
-    mitre_technique_ids: tuple[str, ...] = field(default_factory=tuple)  # YENI
-```
+Add `mitre_technique_ids: tuple[str, ...]` to `GraphEdge`, with an empty tuple
+as its default.
 
-## Gerekce
+## Rationale
 
-Faz 4'te `_classify_relation()`, bir event'in `mitre_technique_id` alanina
-BAKARAK `RelationType.OBSERVED_LATERAL_MOVEMENT` gibi bir KATEGORI
-secıyordu -- ama bu kategoriye karar verdikten sonra, event'in tasidigi
-SPESIFIK teknik ID'sini (orn. "T1021.001") edge'e YAZMIYORDU. Sonuc:
-`AttackGraphSnapshot`'a bakarak "bu iki host arasinda lateral movement
-var" diyebiliyorduk ama "hangi teknikle" diyemiyorduk.
+The Phase 4 relation classifier used an event's `mitre_technique_id` to select
+a broad `RelationType`, but discarded the specific ID. The graph could show
+that two hosts had lateral movement between them, but not which technique was
+observed. The Attack Path Engine needs these IDs to populate
+`CandidatePath.plausible_techniques` and preserve the project's direct MITRE
+ATT&CK mapping.
 
-Faz 6'da Attack Path Engine, `CandidatePath.plausible_techniques`
-alanini doldurmak zorunda (bu alan Faz 1'de zaten tanimliydi). Bu bilgi
-olmadan bu alan hep bos kalirdi -- ki bu, MITRE ATT&CK'e dogrudan
-baglanma hedefini (projenin ana degeri) bosa cikarirdi.
+## Consequences
 
-## Sonuclar
+Edges retain every observed technique for a host pair, including multiple
+techniques observed on different days. `NetworkXGraphBuilder.build()` also
+tracks technique ID sets. The default preserves compatibility with existing
+code and tests.
 
-- **Olumlu:** Artik bir edge'e bakarak "bu baglanti hangi spesifik
-  MITRE teknikleriyle gozlemlendi" sorusu cevaplanabiliyor. Birden
-  fazla farkli teknik ayni host cifti icin gozlemlenmisse (orn. bir
-  gun RDP, baska gun SSH), HEPSI korunur (tuple).
-- **Olumsuz:** `NetworkXGraphBuilder.build()` artik edge sayaclarina EK
-  olarak teknik ID kumelerini de takip etmek zorunda (Counter yaninda
-  bir de dict[key, set[str]]).
-- **Geriye uyumluluk:** `mitre_technique_ids` varsayilan degeri bos
-  tuple'dir -- Faz 4'te yazilmis mevcut testler/kod, bu alani hic
-  bilmeden calismaya devam eder (yeni alan opsiyonel).
+## Additional Implementation Consequences
+
+Before this field existed, `_classify_relation()` inspected
+`mitre_technique_id` to select a broad category such as
+`OBSERVED_LATERAL_MOVEMENT`, then discarded the specific ID. Consequently,
+a snapshot could show that lateral movement occurred between two hosts but
+could not say which technique was observed. The Phase 6 Attack Path Engine
+needs the IDs to populate `CandidatePath.plausible_techniques`; without them,
+that field would remain empty and the direct MITRE ATT&CK mapping goal would
+be lost.
+
+`NetworkXGraphBuilder.build()` therefore tracks a set of technique IDs in
+addition to edge counts (a dictionary keyed like the edge counter). The empty
+tuple default means Phase 4 code and tests that predate this field remain
+valid without knowing about it.

@@ -1,100 +1,62 @@
-# ADR 0014: auth.txt Olaylarina MITRE Teknik Atamasi
+# ADR 0014: Classify Techniques from Authentication Logs
 
-**Durum:** Kabul edildi
-**Baglam:** Faz B (LANL degerlendirmesi) icin `LANLAuthCollector`
-tasarlanirken -- pcap Collector'daki gibi port bilgisi olmadan,
-`auth.txt`'in kendi semasindan teknik cikarma sorunu.
+**Status:** Accepted
+**Context:** Mapping LANL authentication events to MITRE ATT&CK techniques
 
-## Sorun
+## Decision
 
-`auth.txt` dogrudan port bilgisi tasimiyor (pcap Collector'daki gibi
-445->SMB, 3389->RDP eslemesi burada yok). Ama "hicbir teknik atamayalim"
-demek de yanlis olurdu -- Windows'un kendi logon_type semasinda ve
-`flows.txt` ile capraz dogrulamada, redteam.txt'e HIC bakmadan elde
-edilebilecek gercek sinyaller var.
+Use a confidence-aware, three-tier classification based on documented
+logon-type semantics and independently collected flow evidence. Use a specific
+technique only when the available evidence supports it; otherwise use a broader
+classification with lower confidence.
 
-## Karar
+## Rationale
 
-Uc katmanli, guven seviyesine gore siniflandirma:
+LANL authentication records do not contain enough information to confidently
+assign a specific remote-service technique to every event. Flow records can
+corroborate host pairs and timing, but the absence of a matching flow does not
+prove there was no authentication. A layered classification preserves useful
+evidence without overstating certainty or using red-team labels to assign
+techniques.
 
-1. **`logon_type == "RemoteInteractive"` -> T1021.001 (RDP), YUKSEK
-   guven.** Bu, Windows'un kendi resmi logon type tanimi (tip 10) --
-   tartismasiz, sadece RDP/Terminal Services oturumlari icin kullanilir.
+## Data Normalization
 
-2. **`logon_type` in `{"Network", "NetworkCleartext"}` + ayni
-   zaman/host cifti icin `flows.txt`'te port 445/139 eslesmesi ->
-   T1021.002 (SMB), YUKSEK guven.** pcap Collector'da zaten dogrulanmis
-   port-teknik tablosunun capraz-kaynak dogrulamasi.
+LANL outcomes use values such as `Success` and `Fail`, while downstream stages
+expect normalized values. `_OUTCOME_NORMALIZATION` maps the source values to
+the formats expected by Graph Builder and Feature Extraction, preventing
+missing authentication edges and silently incorrect failure ratios.
 
-3. **`logon_type` in `{"Network", "NetworkCleartext"}` ama flows.txt'te
-   ESLESME YOK -> genel T1021 (alt-teknik belirsiz), DUSUK guven.**
-   Durust bir "bilmiyoruz ama uzaktan erisim" kovasi -- uydurma bir
-   alt-teknik atanmaz.
+## Classification Rules and Exclusions
 
-## Bilinen kapsam disi birakma -- T1078 (Valid Accounts)
+Use these three evidence tiers:
 
-T1078, "bu giris gercek kullanicidan mi calinti kimlik bilgisinden mi
-geldi" ayrimina dayanir. `auth.txt`'in kendisi bunu YAPISAL OLARAK
-soyleyemez -- basarili bir Kerberos girisi, gercek kullanicidan da
-gelse saldargandan da gelse BIREBIR AYNI gorunur. Bunu ayirt etmenin
-TEK yolu redteam.txt'e bakmak olurdu -- ki bu, projenin baglica
-ilkesi olan "hicbir asamada ground truth'a sizinti yok" kuralinin
-ihlali olurdu. Bu yuzden T1078, BILINCLI OLARAK kapsam disi
-birakilmistir.
+1. `logon_type == "RemoteInteractive"` maps to T1021.001 (RDP) with high
+   confidence. Windows defines logon type 10 specifically for RDP/Terminal
+   Services sessions.
+2. `logon_type` is `Network` or `NetworkCleartext`, and a flow record matches
+   the same host pair and time on port 445 or 139: map to T1021.002 (SMB) with
+   high confidence. This cross-validates the port mapping already used by the
+   pcap Collector.
+3. `Network` or `NetworkCleartext` without a matching flow maps to general
+   T1021 with low confidence. This honestly records remote access without
+   inventing a sub-technique.
 
-## Gurultu azaltma -- redteam.txt'e bakmadan verilebilen kararlar
+Do not assign T1078 (Valid Accounts): auth logs cannot distinguish a legitimate
+user from an attacker using stolen credentials. Red-team labels would be the
+only way to make that distinction and are prohibited as ground truth leakage.
+Exclude `Interactive`, `CachedInteractive`, and `Unlock` (local logins);
+`Service` and `Batch` (background services/scheduled tasks); machine accounts
+whose names end in `$`; and `ANONYMOUS LOGON`. Non-success outcomes create no
+graph edge but remain in the event list for `failed_auth_ratio`.
 
-Su kategoriler, SADECE auth.txt'in kendi semasina bakilarak (ground
-truth'a hic degmeden) elenir:
+## Cross-Validation Coverage Finding
 
-- `logon_type` in `{"Interactive", "CachedInteractive", "Unlock"}`:
-  yerel/fiziksel girisler, lateral movement ile ilgisi yok.
-- `logon_type` in `{"Service", "Batch"}`: arka plan servisleri/
-  zamanlanmis gorevler, insan-yonlendirmeli saldiri degil.
-- Kullanici adi `$` ile bitenler (orn. `C101$@DOM1`): makine/servis
-  hesaplari, `ANONYMOUS LOGON` ile ayni mantikla elenir.
-- `outcome != "Success"`: graf kenari olarak EKLENMEZ -- ama bu veri
-  atilmaz, Faz 3'teki mevcut `failed_auth_ratio` ozelligine (Feature
-  Extraction) besleme yapar, tekerlek yeniden icat edilmez.
-
-## Sonuc
-
-`LANLAuthCollector`, bu uc katmanli mantikla `NormalizedEvent` uretir.
-Yuksek/dusuk guven ayrimi, ileride raporda ayri ayri gosterilebilir
-(orn. "T1021.002 tespitlerinin %X'i flows.txt ile capraz dogrulanmis").
-
-## Guncelleme -- Gercek Veriyle Bulunan Kapsama Farki (Faz B)
-
-6 saatlik gercek bir calistirmada, auth.txt'teki "Network" tipi
-olaylarin sadece ~%1.85'i flows.txt ile capraz dogrulanabildi
-(Katman 2), geri kalan ~%98'i Katman 3'e (genel T1021, dusuk guven)
-dustu.
-
-Arastirma sonrasi bunun bir HATA DEGIL, LANL'in kendi veri toplama
-metodolojisinin bir sonucu oldugu dogrulandi: flow verisi "sadece
-birkac kilit router konumunda" toplanmis (LANL resmi aciklamasi),
-auth.txt ise AG GENELINDE her kimlik dogrulamayi kapsiyor. Ayni
-switch/segment icindeki host ciftleri arasindaki trafik, hicbir
-router'dan gecmedigi icin flows.txt'te YAPISAL OLARAK hic gorunmez --
-zaman toleransini genisletmek bunu COZMEZ, kok sebep zamanlama degil
-kapsama farkidir.
-
-Bu, uc katmanli tasarimin (ADR 0014) DOGRULUGUNU teyit ediyor: Katman 3
-olmasaydi, bu ~140bin olayin tamami sessizce kaybolurdu.
-
-## Guncelleme -- Outcome Normalizasyon Hatasi (Faz B, kod incelemesinde bulundu)
-
-LANLAuthCollector yazilirken (gercek calistirmadan ONCE), mevcut
-Graph Builder ve Feature Extraction kodu incelenirken bir uyumsuzluk
-bulundu: Graph Builder `outcome == "success"` (kucuk harf) bekliyor,
-Feature Extraction ise `outcome == "failure"` (tam kelime) bekliyor --
-ama LANL'in ham verisi `"Success"`/`"Fail"` formatinda geliyor.
-
-Bu duzeltilmeseydi, LANL verisinden HICBIR AUTHENTICATES_TO kenari
-uretilmeyecekti VE failed_auth_ratio sessizce her zaman 0.0 donecekti
--- ikisi de fark edilmesi zor, sessiz hatalar olurdu. `_OUTCOME_NORMALIZATION`
-sozlugu bu iki degeri dogru formata cevirir (bkz. lanl_auth_adapter.py).
-
-Bu, "gercek koda entegrasyon oncesi dikkatli inceleme"nin de (sadece
-"gercek veriyle calistirma"nin degil) gercek hata yakalayabildiginin
-bir kanitidir.
+In a six-hour real-data run, only about 1.85% of `Network`-type auth events
+could be cross-validated against flows (tier 2); the remaining roughly 98%
+used tier 3. This was investigated and found to reflect LANL collection
+coverage, not a classifier bug: flow records were collected at only a few key
+router locations, while auth logs cover authentication across the network.
+Traffic within the same switch/segment does not cross those routers and is
+structurally absent from `flows.txt`; widening the time tolerance cannot fix a
+coverage gap. The three-tier design prevents those events from being silently
+lost.

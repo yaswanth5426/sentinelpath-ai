@@ -2,31 +2,27 @@
 core.models
 ===========
 
-Bu modul, SentinelPath AI pipeline'indaki TUM katmanlarin ortak konustugu
-veri sozlesmelerini (data contracts) tanimlar.
+This module defines the data contracts shared by every layer in the
+SentinelPath AI pipeline.
 
-MIMARI GEREKCE
+ARCHITECTURAL RATIONALE
 --------------
-Hexagonal / Ports & Adapters mimarisinde her katman (Collector, Graph
-Builder, Prediction Model, ...) birbirine DOGRUDAN bagimli olmamalidir.
-Bunun yerine ortak, somut framework'ten bagimsiz veri tipleri uzerinden
-konusurlar. Bu dosya o "ortak dil"dir.
+In Hexagonal / Ports & Adapters architecture, layers (Collector, Graph
+Builder, Prediction Model, and others) should not depend directly on one
+another. They communicate through shared data types that are independent of
+concrete frameworks. This module defines that shared language.
 
-Neden dataclass, neden Pydantic BaseModel degil?
-    Bu tipler pipeline'in ICINDE, katmanlar arasinda tasinan ic temsillerdir
-    (internal representations) -- disari acilan bir API sozlesmesi degildir.
-    FastAPI katmaninda (Reporting/API adapter'i) bunlar Pydantic modellerine
-    cevrilecektir. Ic domain modelini Pydantic'e baglamak, domain katmanini
-    web framework'une bagimli hale getirir ki bu Hexagonal Architecture'in
-    tam olarak onlemeye calistigi seydir ("domain katmani framework'ten
-    haberdar olmamali").
+Why dataclasses instead of Pydantic BaseModel?
+    These types are internal representations passed between pipeline layers,
+    not a public API contract. The FastAPI layer (Reporting/API adapter) converts
+    them to Pydantic models. Making the domain model depend on Pydantic would
+    couple it to a web framework, which Hexagonal Architecture aims to avoid.
 
-Neden her sey immutable (frozen=True)?
-    Bir AttackGraph ya da Prediction nesnesi pipeline'in bir asamasindan
-    digerine gecerken yanlislikla mutasyona ugramamali. Bir feature'in
-    Prediction Model asamasinda "duzeltilmesi", hata ayiklamayi (debugging)
-    imkansiza yakin hale getirir -- "bu deger nerede degisti?" sorusuna
-    cevap bulamazsiniz. Immutability bunu yapisal olarak engeller.
+Why make everything immutable (`frozen=True`)?
+    An AttackGraph or Prediction object should not be mutated accidentally as
+    it moves between pipeline stages. Changing a feature during prediction
+    makes debugging difficult because it obscures where the value changed.
+    Immutability prevents this structurally.
 """
 
 from __future__ import annotations
@@ -36,18 +32,17 @@ from datetime import datetime
 from enum import StrEnum
 
 # ---------------------------------------------------------------------------
-# 1. Collector asamasi ciktisi
+# 1. Collector output
 # ---------------------------------------------------------------------------
 
 
 class EventSource(StrEnum):
-    """Bir NormalizedEvent'in hangi ham veri kaynagindan geldigini belirtir.
+    """Identify the raw data source of a NormalizedEvent.
 
-    Bunu Enum yapmamizin nedeni: Feature Extraction katmani, kaynaga gore
-    farkli guven (confidence) agirligi uygulayabilir -- ornegin bir NETWORK
-    event'i (paket yakalama) genelde ENDPOINT event'inden (ajan raporu) daha
-    az sahte-pozitif (false positive) uretir cunku endpoint ajanlari bazen
-    yanlis siniflandirma yapar.
+    An enum lets Feature Extraction apply different confidence weights by
+    source. For example, a NETWORK event (packet capture) generally has
+    fewer false positives than an ENDPOINT event (agent report), because
+    endpoint agents can sometimes classify events incorrectly.
     """
 
     NETWORK = "network"
@@ -58,12 +53,11 @@ class EventSource(StrEnum):
 
 @dataclass(frozen=True)
 class NormalizedEvent:
-    """Collector katmaninin urettigi, kaynagi ne olursa olsun standart formata
-    cevrilmis tekil olay.
+    """An event produced by the Collector and normalized regardless of its source.
 
-    Ham veri (Sysmon XML, pcap, auth.log satiri) burada bitmelidir. Bu
-    noktadan sonra hicbir katman ham format bilmemelidir -- bu, Collector'in
-    "tek sorumlulugudur" (SOLID - Single Responsibility Principle).
+    Raw data (Sysmon XML, pcap, auth.log lines) ends here. No later layer
+    should know about raw formats; this is the Collector's single
+    responsibility (SOLID - Single Responsibility Principle).
     """
 
     event_id: str
@@ -78,19 +72,18 @@ class NormalizedEvent:
 
 
 # ---------------------------------------------------------------------------
-# 2. Feature Extraction asamasi ciktisi
+# 2. Feature Extraction output
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class HostFeatureVector:
-    """Belirli bir host icin cikarilan davranissal ozellikler.
+    """Behavioral features extracted for a specific host.
 
-    Neden ham event listesi degil de bir "vector"? Prediction Model asamasi
-    (Faz 6) istatistiksel/ML modeller kullanacak; bu modeller ozellik
-    vektorleri uzerinde calisir, ham olay listesi uzerinde degil. Bu tipi
-    simdiden tanimlamak, Faz 3'te (Feature Extraction) neyi uretmemiz
-    gerektigini netlestirir.
+    Why a vector instead of a raw event list? The Prediction Model stage
+    (phase 6) will use statistical/ML models that operate on feature
+    vectors, not raw events. Defining this type now clarifies what phase 3
+    (Feature Extraction) must produce.
     """
 
     host_id: str
@@ -104,27 +97,26 @@ class HostFeatureVector:
 
 
 # ---------------------------------------------------------------------------
-# 3. Graph Builder asamasi ciktisi
+# 3. Graph Builder output
 # ---------------------------------------------------------------------------
 
 
 class RelationType(StrEnum):
-    """Attack graph icindeki edge (kenar) tipleri.
+    """Types of edges in the attack graph.
 
-    MITRE ATT&CK tactic kategorileriyle kasitli olarak hizalanmistir --
-    boylece Attack Path Engine'de "bu edge tipinden hangi tekniklere
-    gecilebilir?" sorusu dogrudan cevaplanabilir.
+    These intentionally align with MITRE ATT&CK tactic categories, so the
+    Attack Path Engine can directly answer which techniques may follow
+    from a given edge type.
     """
 
-    NETWORK_REACHABLE = "network_reachable"  # topolojik komsuluk
-    AUTHENTICATES_TO = "authenticates_to"  # kullanici -> host
-    TRUSTS = "trusts"  # host -> host (domain trust vb.)
+    NETWORK_REACHABLE = "network_reachable"  # topological adjacency
+    AUTHENTICATES_TO = "authenticates_to"  # user -> host
+    TRUSTS = "trusts"  # host -> host (domain trust, etc.)
     OBSERVED_LATERAL_MOVEMENT = "observed_lateral_movement"
-    # Faz B (LANL degerlendirmesi) icin eklendi -- bkz. ADR 0015.
-    # Discovery taktigi (TA0007), Lateral Movement'tan ONCE ve ondan daha
-    # ZAYIF bir kanittir -- bu yuzden RELATION_PRIORS tablosunda mevcut
-    # olceğin (1.0-3.0) BIR BASAMAK ALTINA yerlestirilir, ayri bir
-    # kategori olarak degil.
+    # Added for phase B (LANL evaluation); see ADR 0015.
+    # Discovery (TA0007) precedes Lateral Movement and is weaker evidence.
+    # It is ranked one step below the existing 1.0-3.0 scale in
+    # RELATION_PRIORS rather than introducing a separate category.
     OBSERVED_SCANNING = "observed_scanning"
 
 
@@ -133,25 +125,24 @@ class GraphEdge:
     source_node: str
     target_node: str
     relation: RelationType
-    weight: float = 1.0  # graf algoritmalari icin (orn. en kisa yol maliyeti)
-    # Faz 6'da eklendi (bkz. docs/adr/0007-graph-edge-technique-ids.md):
-    # relation kaba bir KATEGORIdir (orn. "lateral movement"), bu alan
-    # ise SPESIFIK MITRE teknik ID'lerini tasir (orn. "T1021.001").
-    # Attack Path Engine'in CandidatePath.plausible_techniques alanini
-    # doldurabilmesi icin bu ayrim gereklidir.
+    weight: float = 1.0  # for graph algorithms (e.g. shortest-path cost)
+    # Added in phase 6 (bkz. docs/adr/0007-graph-edge-technique-ids.md):
+    # A relation is a broad category (e.g. "lateral movement"); this field
+    # carries specific MITRE technique IDs (e.g. "T1021.001"). This
+    # distinction lets the Attack Path Engine populate
+    # CandidatePath.plausible_techniques.
     mitre_technique_ids: tuple[str, ...] = field(default_factory=tuple)
 
 
 @dataclass(frozen=True)
 class AttackGraphSnapshot:
-    """Graph Builder'in urettigi, belirli bir zaman noktasindaki graf durumu.
+    """Graph state produced by the Graph Builder at a specific time.
 
-    NetworkX'in kendi DiGraph nesnesini pipeline'da tasimak yerine bu
-    "snapshot" tipini kullaniyoruz. Gerekce: NetworkX DiGraph mutable ve
-    framework-spesifiktir; onu diger katmanlara sizdirmak, ileride
-    NetworkX'i baska bir graf kutuphanesiyle (orn. Neo4j) degistirmek
-    istedigimizde tum pipeline'i etkiler. Bu snapshot, o degisikligi
-    yalnizca Graph Builder'in infrastructure katmaniyla sinirli tutar.
+    We use this snapshot instead of passing NetworkX's DiGraph through
+    the pipeline. DiGraph is mutable and framework-specific; exposing it
+    to other layers would affect the entire pipeline if NetworkX were
+    replaced with another graph library (e.g. Neo4j). This snapshot keeps
+    such a change within the Graph Builder infrastructure layer.
     """
 
     nodes: tuple[str, ...]
@@ -160,76 +151,72 @@ class AttackGraphSnapshot:
 
 
 # ---------------------------------------------------------------------------
-# 4. Baseline Behavior asamasi ciktisi
+# 4. Baseline Behavior output
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class BaselineProfile:
-    """Bir node (host/user) icin 'normal' davranisin istatistiksel ozeti.
+    """Statistical summary of normal behavior for a node (host/user).
 
-    Attack Path Engine ve Prediction Model, gozlemlenen bir davranisin bu
-    baseline'dan ne kadar saptigini kullanarak anomalili sinyalleri
-    agirliklandirabilir.
+    The Attack Path Engine and Prediction Model can weight anomalous
+    signals based on how far observed behavior deviates from this baseline.
     """
 
     node_id: str
     baseline_window_days: int
     typical_active_hours: tuple[int, ...]  # orn. (8,9,...,18)
     typical_peer_nodes: tuple[str, ...]
-    confidence: float  # 0.0-1.0, baseline'in kac gunluk veriye dayandigina bagli
-    # Faz B (LANL degerlendirmesi) icin eklendi -- bkz. ADR 0015.
-    # Tukey IQR yontemiyle turetilen, bu host icin "normal" sayilan
-    # bir zaman penceresindeki (varsayilan 5 dk) MAKSIMUM farkli hedef
-    # sayisi. Yeterli veri yoksa None -- typical_peer_nodes gibi, uydurma
-    # bir sayi uretilmez.
+    confidence: float  # 0.0-1.0, based on the number of baseline days
+    # Added for Phase B (LANL evaluation); see ADR 0015. Maximum number of
+    # distinct targets in a time window (five minutes by default) considered
+    # normal for this host, derived with Tukey's IQR method. None means there
+    # is insufficient data; do not invent a value, as with typical_peer_nodes.
     typical_max_targets_per_window: float | None = None
 
 
 # ---------------------------------------------------------------------------
-# 5. Attack Path Engine asamasi ciktisi (DETERMINISTIK)
+# 5. Attack Path Engine output (DETERMINISTIC)
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class CandidatePath:
-    """Attack Path Engine'in graf yapisina bakarak urettigi, YAPISAL OLARAK
-    MUMKUN aday saldiri yolu. Burada HENUZ olasilik yoktur -- bu bilgi
-    Prediction Model asamasinda eklenir.
+    """Candidate attack path produced by the Attack Path Engine that is
+    structurally possible in the graph. It has no probability yet; the
+    Prediction Model adds that information.
 
-    Bu tipin 'probability' alani OLMAMASI kasitlidir: Attack Path Engine'in
-    deterministik/olasiliksal ayrimini kod seviyesinde de zorlamak icin.
+    The absence of a `probability` field is intentional; it enforces the
+    deterministic/probabilistic separation at the type level.
     """
 
-    path_nodes: tuple[str, ...]  # sirali node zinciri
-    plausible_techniques: tuple[str, ...]  # her adim icin mumkun MITRE teknikleri
-    structural_reason: str  # orn. "network_reachable + valid_credentials_observed"
-    # Faz 6'da eklendi (bkz. docs/adr/0008-candidate-path-hop-data.md):
-    # Prediction Model'in olasilik hesaplayabilmesi icin YAPILANDIRILMIS
-    # per-hop veriye ihtiyaci var -- structural_reason (serbest metin)
-    # bu amaca uygun degil. Uzunluk: len(path_nodes) - 1 (hop sayisi).
+    path_nodes: tuple[str, ...]  # Ordered node sequence.
+    plausible_techniques: tuple[str, ...]  # Possible MITRE techniques for each step.
+    structural_reason: str  # e.g. "network_reachable + valid_credentials_observed"
+    # Added in Phase 6 (see docs/adr/0008-candidate-path-hop-data.md). The
+    # Prediction Model needs structured per-hop data to calculate probability;
+    # free-form structural_reason text is unsuitable. Length: len(path_nodes) - 1.
     hop_relations: tuple[RelationType, ...] = field(default_factory=tuple)
     hop_weights: tuple[float, ...] = field(default_factory=tuple)
-    # Faz 6 implementasyonu sirasinda eklendi (ADR 0008 guncellemesi):
-    # her hop icin AYRI teknik ID kumesi. plausible_techniques (yukarida)
-    # TUM hop'larin birlesimidir; Prediction Model'in "sonraki adim"
-    # tahmini icin ise SADECE SON hop'un tekniklerine ihtiyaci vardir --
-    # bu ayrim olmadan ilk hop'un teknigi yanlislikla "sonraki adim"
-    # olarak sunulabilirdi.
+    # Added during Phase 6 implementation (ADR 0008 update): separate
+    # technique IDs for each hop. plausible_techniques above combines all
+    # hops, but a next-step prediction needs only the final hop's techniques.
+    # Without this distinction, the first hop could be presented incorrectly
+    # as the predicted next step.
     hop_technique_ids: tuple[tuple[str, ...], ...] = field(default_factory=tuple)
 
 
 # ---------------------------------------------------------------------------
-# 6. Prediction Model asamasi ciktisi (OLASILIKSAL)
+# 6. Prediction Model output (PROBABILISTIC)
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class TechniquePrediction:
-    """Belirli bir MITRE ATT&CK teknigi icin modelin urettigi olasilik."""
+    """Model-generated probability for a specific MITRE ATT&CK technique."""
 
-    technique_id: str  # orn. "T1078"
-    technique_name: str  # orn. "Valid Accounts"
+    technique_id: str  # e.g. "T1078"
+    technique_name: str  # e.g. "Valid Accounts"
     probability: float  # 0.0-1.0
     contributing_path: CandidatePath
 
@@ -237,24 +224,24 @@ class TechniquePrediction:
 @dataclass(frozen=True)
 class PredictionResult:
     target_node: str
-    predictions: tuple[TechniquePrediction, ...]  # olasiliga gore azalan sirada
-    model_name: str  # hangi adapter uretti (orn. "random_forest_v1")
+    predictions: tuple[TechniquePrediction, ...]  # Descending probability order.
+    model_name: str  # Adapter that generated them, e.g. "random_forest_v1".
     generated_at: datetime
 
 
 # ---------------------------------------------------------------------------
-# 7. Risk Scoring asamasi ciktisi
+# 7. Risk Scoring output
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class RiskScore:
-    """probability x asset_criticality x technique_severity formulunun ciktisi.
+    """Output of the probability multiplied by asset_criticality multiplied by technique_severity formula.
 
-    Formulun kendisi (agirliklar) bilerek burada DEGIL, risk_scoring
-    modulunun infrastructure/adapter katmaninda tutulacak -- boylece bir
-    musteri/kurum kendi kritiklik agirliklarini modeli yeniden egitmeden
-    degistirebilir (bkz. ARCHITECTURE.md, 'Risk Scoring vs Prediction Model').
+    The formula and its weights are intentionally kept in the
+    risk_scoring infrastructure adapter, so an organization can change asset
+    criticality weights without retraining the model (see ARCHITECTURE.md,
+    "Risk Scoring and Prediction Model").
     """
 
     target_node: str
@@ -262,35 +249,35 @@ class RiskScore:
     probability: float
     asset_criticality: float
     technique_severity: float
-    score: float  # 0-100 arasi normalize edilmis nihai skor
-    # Faz 7'de eklendi (bkz. docs/adr/0010-risk-score-baseline-confidence.md):
-    # ANA FORMULE DAHIL DEGILDIR (carpan degildir) -- ayri bir baglam
-    # alanidir. None = bu node icin baseline degerlendirmesi yapilmadi.
+    score: float  # Normalized final score from 0 to 100.
+    # Added in Phase 7 (see docs/adr/0010-risk-score-baseline-confidence.md).
+    # Not part of the main formula; it is separate context. None means no
+    # baseline assessment was made for this node.
     baseline_confidence: float | None = field(default=None)
 
 
 # ---------------------------------------------------------------------------
-# 8. Recommendation Engine asamasi ciktisi
+# 8. Recommendation Engine output
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class Recommendation:
     technique_id: str
-    mitigation_id: str | None  # MITRE ATT&CK mitigation ID varsa, orn. "M1032"
+    mitigation_id: str | None  # MITRE ATT&CK mitigation ID, if available (e.g. "M1032").
     action: str
     rationale: str
 
 
 # ---------------------------------------------------------------------------
-# 9. Reporting asamasi ciktisi
+# 9. Reporting output
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class SentinelPathReport:
-    """Pipeline'in nihai, disari verilen ciktisi. FastAPI katmani bunu JSON'a
-    ve/veya ATT&CK Navigator layer formatina serialize eder.
+    """Final output from the pipeline. The FastAPI layer serializes this
+    as JSON and/or an ATT&CK Navigator layer.
     """
 
     target_node: str

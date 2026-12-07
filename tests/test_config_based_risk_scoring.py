@@ -1,9 +1,8 @@
-"""
-tests.test_config_based_risk_scoring
-=======================================
+"""tests.test_config_based_risk_scoring
+======================================
 
-Tamamen stdlib'e dayanir (acik parametrelerle pydantic-settings
-bagimliligindan kacinilir -- bkz. Faz 3/5/7'deki ayni desen).
+Tests for ConfigBasedRiskScoring. Explicit settings avoid requiring
+pydantic-settings during tests, following the same pattern as phases 3/5/7.
 """
 
 from __future__ import annotations
@@ -63,19 +62,19 @@ def test_unknown_host_gets_default_criticality() -> None:
 def test_known_host_gets_configured_criticality() -> None:
     scorer = _scorer(asset_criticality_map={"db-server": 0.9})
     assert scorer.asset_criticality("db-server") == 0.9
-    assert scorer.asset_criticality("other-host") == 0.5  # varsayilan
+    assert scorer.asset_criticality("other-host") == 0.5  # default
 
 
 def test_score_uses_path_destination_not_prediction_target_node() -> None:
-    """Risk skoru, YOLUN SON node'unu (hedef asset) kullanmalidir --
-    prediction.target_node (zaten ele gecirilmis kaynak) DEGIL."""
+    """The risk score must use the final path node (the target asset),
+    not prediction.target_node (the already-compromised source)."""
 
     scorer = _scorer(asset_criticality_map={"host-b": 0.9, "host-c": 0.1})
     prediction = _prediction([("T1078", 1.0, ["host-a", "host-b"])], target_node="host-a")
 
     scores = scorer.score(prediction)
 
-    assert scores[0].target_node == "host-b"  # yolun SON node'u
+    assert scores[0].target_node == "host-b"  # Final node on the path
     assert scores[0].asset_criticality == 0.9
 
 
@@ -105,14 +104,14 @@ def test_scores_sorted_descending() -> None:
     scorer = _scorer(asset_criticality_map={"host-b": 0.9, "host-c": 0.1})
     prediction = _prediction(
         [
-            ("T1078", 0.5, ["host-a", "host-c"]),  # dusuk kritiklik
-            ("T1078", 0.5, ["host-a", "host-b"]),  # yuksek kritiklik
+        ("T1078", 0.5, ["host-a", "host-c"]),  # Lower criticality
+        ("T1078", 0.5, ["host-a", "host-b"]),  # Higher criticality
         ]
     )
 
     scores = scorer.score(prediction)
 
-    assert scores[0].target_node == "host-b"  # daha yuksek skor once gelmeli
+    assert scores[0].target_node == "host-b"  # Higher score should come first
     assert scores[0].score > scores[1].score
 
 
@@ -162,8 +161,8 @@ def test_baseline_confidence_is_none_for_node_without_profile() -> None:
 
 
 def test_score_does_not_mutate_main_formula_regardless_of_confidence() -> None:
-    """ADR 0010: confidence ANA FORMULE DAHIL DEGILDIR. Ayni tahmin,
-    farkli confidence degerleriyle bile AYNI score degerini uretmelidir."""
+    """ADR 0010: confidence is excluded from the main formula. The same prediction,
+    even with different confidence values, must produce the same score."""
 
     scorer = _scorer(asset_criticality_map={"host-b": 0.8}, technique_severity_map={"T1078": 0.5})
     prediction = _prediction([("T1078", 0.6, ["host-a", "host-b"])])

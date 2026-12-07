@@ -2,18 +2,16 @@
 collector.infrastructure.lanl_flows_adapter
 ===============================================
 
-LANL Comprehensive Multi-Source Cyber-Security Events veri setinin
-flows.txt dosyasini NormalizedEvent listesine cevirir (bkz. ADR 0014,
-0015). Format (LANL resmi dokumantasyonu + gercek veriden dogrulandi):
+Convert the flows.txt file from the LANL Comprehensive Multi-Source
+Cyber-Security Events dataset into NormalizedEvent values (see ADRs 0014 and
+0015). The format was verified against LANL's official documentation and real data:
 
     time,duration,src_computer,src_port,dst_computer,dst_port,protocol,
     packet_count,byte_count
 
-`packet_translation.py`'deki AYNI PORT_TO_TECHNIQUE tablosunu yeniden
-kullanir -- port-teknik eslemesi TEK bir yerde tanimli kalir (bkz.
-ADR 0011/0015, "modul = tespit yontemi" prensibi; T1021 ailesi zaten
-port-tabanli TEK bir mantiktan geliyor, pcap ve LANL flows icin ayri
-ayri tanimlanmaz).
+Reuse the same PORT_TO_TECHNIQUE table as `packet_translation.py` so the
+port-to-technique mapping is defined in one place (see ADRs 0011 and 0015).
+The T1021 family uses one port-based mapping for both pcap and LANL flows.
 """
 
 
@@ -29,10 +27,9 @@ from sentinelpath.logging_setup import get_logger
 
 logger = get_logger(__name__)
 
-# LANL veri seti zaman damgalari, veri toplama basindan itibaren gecen
-# SANIYE SAYISIdir (gercek takvim tarihi degil). TUM LANL-tabanli
-# adapter'ler (flows, auth) AYNI sanal baslangic tarihini kullanmalidir
-# -- aksi halde zaman-tabanli capraz dogrulama (bkz. ADR 0014) bozulur.
+# LANL timestamps are seconds since data collection began, not calendar
+# dates. All LANL adapters (flows, auth) must use the same virtual epoch;
+# otherwise time-based cross-validation (see ADR 0014) will fail.
 LANL_VIRTUAL_EPOCH = datetime(2024, 1, 1, tzinfo=UTC)
 
 
@@ -55,14 +52,13 @@ class LANLFlowsCollector:
         until: datetime | None = None,
         progress_every_lines: int = 0,
     ) -> list[NormalizedEvent]:
-        """`until` verilirse, LANL verisinin ZAMANA GORE SIRALI oldugu
-        varsayimiyla, o zamani gecen ilk satirda okuma DURDURULUR.
+        """If `until` is provided, stop reading at the first row after that
+        time, assuming LANL data is sorted chronologically.
 
-        `progress_every_lines` > 0 verilirse, her N satirda bir
-        (yaklasik) ilerleme yuzdesi loglanir -- sikistirilmis dosyanin
-        ne kadarinin okundugu, gercek bayt konumuna gore hesaplanir.
-        Buyuk dosyalarda (orn. LANL auth.txt, ~7.4GB) tek seferlik bir
-        ilerleme gostergesi ihtiyacindan dogdu, varsayilan 0 = kapali.
+        If `progress_every_lines` > 0, log approximate progress every N lines.
+        Progress is based on the compressed file's actual byte position. This
+        supports large files (for example, the ~7.4 GB LANL auth.txt); the
+        default value of 0 disables progress logging.
         """
         total_size = self._flows_path.stat().st_size
         events: list[NormalizedEvent] = []
@@ -112,7 +108,7 @@ class LANLFlowsCollector:
         try:
             dst_port_int: int | None = int(dst_port)
         except ValueError:
-            dst_port_int = None  # LANL bazen "N####" gibi isimlendirilmis port kodu kullanir
+            dst_port_int = None  # LANL sometimes uses named port codes such as "N####".
 
         known = PORT_TO_TECHNIQUE.get(dst_port_int) if dst_port_int is not None else None
         if known is not None:
@@ -147,12 +143,11 @@ class LANLFlowsCollector:
 def build_flow_technique_index(
     flow_events: list[NormalizedEvent],
 ) -> dict[tuple[str, str], list[tuple[datetime, str]]]:
-    """(kaynak, hedef) -> [(zaman, teknik_id), ...] sozlugu -- ADR 0014
-    Karar 2'deki auth.txt/flows.txt capraz dogrulamasi icin kullanilir.
+    """Build a (source, target) -> [(time, technique_id), ...] mapping for
+    the auth.txt/flows.txt cross-validation in Decision 2 of ADR 0014.
 
-    Basit, dogrusal (linear-scan) arama kullanir -- LANL olcegindeki
-    tam performans optimizasyonu bilerek YAPILMADI (YAGNI); gerektiginde
-    eklenebilir.
+    Uses a simple linear scan. Full LANL-scale performance optimization was
+    intentionally deferred (YAGNI) and can be added if needed.
     """
     index: dict[tuple[str, str], list[tuple[datetime, str]]] = {}
     for event in flow_events:

@@ -1,4 +1,8 @@
-"""benchmark.infrastructure.baseline_models icin testler."""
+"""tests.test_benchmark_baseline_models
+======================================
+
+Tests for benchmark.infrastructure.baseline_models.
+"""
 
 from sentinelpath.benchmark.domain.metrics import predicted_host
 from sentinelpath.benchmark.infrastructure.baseline_models import (
@@ -62,8 +66,8 @@ def test_most_connected_model_name() -> None:
 
 def test_no_leakage_baselines_use_only_candidate_paths_structure() -> None:
     """Sizinti-onleme kontrolu (bkz. LEAKAGE_PREVENTION.md, Kategori 1):
-    her iki baseline'in predict() imzasi SADECE candidate_paths alir --
-    ground truth/redteam bilgisi icin hicbir parametre YOKTUR."""
+    each baseline predict() signature accepts only candidate_paths; no
+    ground-truth/red-team information is accepted as a parameter."""
     import inspect
 
     for cls in (RandomBaselineModel, MostConnectedBaselineModel):

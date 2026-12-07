@@ -1,21 +1,18 @@
-"""
-collector.infrastructure.pcap_adapter
+"""collector.infrastructure.pcap_adapter
 ========================================
 
-Bu dosya, projede scapy'ye bagimli TEK dosyadir (bu katman icin). Butun
-sorumlulugu: bir .pcap dosyasini okumak, her paketi framework-bagimsiz
-PacketRecord'a cevirmek, ve gercek "ne anlama geliyor" mantigini
-packet_translation.translate_packets()'e devretmek.
+This is the only file in this layer that depends on Scapy. Its sole
+responsibilities are to read a .pcap file, convert each packet into a
+framework-independent PacketRecord, and delegate interpretation to
+packet_translation.translate_packets().
 
-NOT (durustluk icin): Bu dosya, gelistirme ortaminda (bu sandbox'ta)
-scapy kurulu olmadigi ve internet erisimi kapali oldugu icin calistirilarak
-DOGRULANAMADI. Import'lar fonksiyon ICINE (lazy import) alinmistir, ki
-`pip install -e ".[network]"` yapilmadan bu modulun geri kalanini
-(ornegin sadece tip kontrolu icin) import etmek scapy'nin kurulu olmasini
-GEREKTIRMESIN. Sozdizimi `python -m py_compile` ile dogrulanmistir; asil
-calisma zamani davranisi kullanicinin kendi ortaminda `pytest` ile
-teyit edilmelidir (bkz. tests/test_pcap_adapter.py).
-"""
+Note: This file could not be exercised in the earlier development
+environment because Scapy was not installed and network access was
+unavailable. Imports are lazy (inside the function) so the rest of this
+module can be imported, for example for type checking, without installing
+Scapy with `pip install -e ".[network]"`. Syntax was checked with
+`python -m py_compile`; runtime behavior should be verified with pytest in
+an environment where Scapy is installed (see tests/test_pcap_adapter.py)."""
 
 from __future__ import annotations
 
@@ -33,11 +30,10 @@ logger = get_logger(__name__)
 
 
 class PcapFileCollector:
-    """CollectorPort sozlesmesini bir .pcap dosyasi okuyarak karsilayan
-    adapter. `domain.ports.CollectorPort`'tan miras ALMAZ (Protocol,
-    structural subtyping kullanir -- bkz. collector/domain/ports.py
-    dosyasindaki 'Neden Protocol' aciklamasi); imzalari karsiladigi icin
-    tip sisteminde otomatik olarak CollectorPort sayilir.
+    """Adapter implementing CollectorPort by reading a .pcap file.
+    It does not inherit from `domain.ports.CollectorPort`: Protocol uses
+    structural subtyping (see "Why Protocol" in collector/domain/ports.py),
+    so matching the signature is sufficient.
     """
 
     def __init__(self, pcap_path: str) -> None:
@@ -61,17 +57,16 @@ class PcapFileCollector:
         return events
 
     def _read_packet_records(self) -> list[PacketRecord]:
-        """Scapy'ye bagimli TEK metod. Lazy import: scapy yalnizca bu
-        metod cagrildiginda import edilir, boylece modulun geri kalani
-        scapy kurulu olmadan da import edilebilir/tip kontrolunden
-        gecebilir.
+        """Scapy-dependent method. Import Scapy only when this method is
+        called, allowing the rest of the module to be imported and
+        type-checked without Scapy installed.
         """
 
         try:
             from scapy.all import IP, TCP, UDP, rdpcap  # type: ignore[import-not-found]
-        except ImportError as exc:  # pragma: no cover - ortam kurulumu hatasi
+        except ImportError as exc:  # pragma: no cover - environment setup issue
             raise RuntimeError(
-                "scapy kurulu degil. Kurulum icin: pip install -e '.[network]'"
+                "Scapy is not installed. Install it with: pip install -e '.[network]'"
             ) from exc
 
         packets = rdpcap(self._pcap_path)
@@ -79,7 +74,7 @@ class PcapFileCollector:
 
         for packet in packets:
             if IP not in packet:
-                continue  # Faz 2 kapsami IPv4 ile sinirli
+                continue  # Phase 2 supports IPv4 only
 
             src_ip = packet[IP].src
             dst_ip = packet[IP].dst

@@ -2,24 +2,21 @@
 graph_builder.domain.ports
 ===========================
 
-Bu port bilerek NetworkX'e (veya baska bir graf kutuphanesine) HICBIR
-ATIF YAPMAZ. Sozlesme yalnizca core.models.AttackGraphSnapshot uzerinden
-konusur. Somut NetworkX implementasyonu infrastructure/networkx_adapter.py
-icinde (Faz 4) yer alacak.
+This port makes no reference to NetworkX or any other graph library. Its
+contract uses only core.models.AttackGraphSnapshot. The concrete NetworkX
+implementation lives in infrastructure/networkx_adapter.py (phase 4).
 
-Bu ayrimin somut faydasi: ARCHITECTURE.md'de tartisilan "NetworkX vs Neo4j"
-kararini ileride degistirmek istersek (orn. node sayisi 100k'yi asarsa),
-SADECE infrastructure/ klasorundeki adapter'i degistiririz -- graph_builder'i
-kullanan Attack Path Engine, Baseline Behavior gibi katmanlar hicbir
-degisiklige ugramaz.
+This separation lets us change the NetworkX vs. Neo4j decision discussed in
+ARCHITECTURE.md later (for example, if the node count exceeds 100,000) by
+replacing only the adapter in infrastructure/. Consumers such as the Attack
+Path Engine and Baseline Behavior remain unaffected.
 
-FAZ 4 REVIZYONU (bkz. docs/adr/0005-graph-builder-events-parameter.md)
+PHASE 4 REVISION (see docs/adr/0005-graph-builder-events-parameter.md)
 --------------------------------------------------------------------------
-`build()` imzasina `events: list[NormalizedEvent]` parametresi eklendi.
-Faz 1'de yalnizca `feature_vectors` vardi; implementasyonu yazarken
-HostFeatureVector'in (bilincli olarak) aggregate edilmis bir ozet
-oldugu, edge kurmak icin gereken cift-yonlu (source_host, target_host)
-kimlik bilgisini ICERMEDIGI ortaya cikti.
+The `build()` signature gained an `events: list[NormalizedEvent]` parameter.
+Phase 1 accepted only `feature_vectors`. During implementation, we found
+that HostFeatureVector is intentionally an aggregated summary and does not
+contain the source_host/target_host pair needed to create edges.
 """
 
 from __future__ import annotations
@@ -30,29 +27,26 @@ from sentinelpath.core.models import AttackGraphSnapshot, HostFeatureVector, Nor
 
 
 class GraphBuilderPort(Protocol):
-    """Ham event'lerden ve host feature vektorlerinden bir
-    AttackGraphSnapshot ureten adapter sozlesmesi.
+    """Adapter contract for producing an AttackGraphSnapshot from raw
+    events and host feature vectors.
     """
 
     def build(
         self, events: list[NormalizedEvent], feature_vectors: list[HostFeatureVector]
     ) -> AttackGraphSnapshot:
-        """Verilen event'lere (edge kimligi icin) ve feature vektorlerine
-        (node envanteri icin) dayanarak guncel attack graph anlik
-        goruntusunu (snapshot) uretir."""
+        """Build the current attack graph snapshot from events (for edge
+        identity) and feature vectors (for the node inventory)."""
         ...
 
     def merge_static_topology(
         self, snapshot: AttackGraphSnapshot, topology_edges: list[tuple[str, str]]
     ) -> AttackGraphSnapshot:
-        """Statik ag topolojisi bilgisini (orn. subnet erisim kurallari,
-        firewall ACL'lerinden turetilmis komsuluk) davranissal graf ile
-        birlestirir.
+        """Merge static network topology (e.g. subnet access rules or
+        adjacency derived from firewall ACLs) with the behavioral graph.
 
-        Bu iki bilgiyi ayri metodlarda tutmamizin nedeni: davranissal graf
-        siklikla (her yeni event batch'inde) guncellenirken, statik topoloji
-        cok daha seyrek degisir (agda yeni bir subnet acildiginda). Bunlari
-        tek bir 'build' metoduna sikistirmak, gereksiz yere sik yeniden
-        hesaplamaya yol acardi.
+        These use separate methods because the behavioral graph changes
+        frequently (with each event batch), while static topology changes
+        much less often (e.g. when a subnet is added). Combining them in
+        one `build` method would cause unnecessary recomputation.
         """
         ...

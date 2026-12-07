@@ -1,57 +1,57 @@
-# ADR 0002: Attack Path Engine (deterministik) ile Prediction Model (olasiliksal) kesin ayrimi
+# ADR 0002: Separate Deterministic Path Discovery from Probabilistic Prediction
 
-**Durum:** Kabul edildi
-**Tarih:** Faz 1
-**Baglam:** Pipeline mimarisi (bkz. ARCHITECTURE.md, bolum 2)
+**Status:** Accepted
+**Date:** Phase 1
+**Context:** Pipeline architecture (see ARCHITECTURE.md)
 
-## Karar
+## Decision
 
-Saldiri yolu tahmini iki ayri, birbirinden bagimsiz katmana bolunecektir:
+Split attack-path prediction into two independent layers:
 
-1. **Attack Path Engine** — Yalnizca graf teorisi (BFS/DFS, shortest path,
-   reachability). Girdisi bir `AttackGraphSnapshot`, ciktisi yapisal olarak
-   MUMKUN `CandidatePath` listesidir. Bu katman HICBIR olasilik/skor
-   uretmez ve HICBIR ML/istatistik kutuphanesi import etmez.
-2. **Prediction Model** — Attack Path Engine'in urettigi adaylar icinden
-   "hangisi daha olasi?" sorusuna istatistiksel/ML cevabi verir. Bu katman
-   YENI bir teknik/yol UYDURAMAZ; yalnizca verilen adaylari
-   siralar/agirliklandirir.
+1. **Attack Path Engine:** Uses graph algorithms (BFS/DFS, shortest path,
+   reachability) to produce structurally possible `CandidatePath` values from
+   an `AttackGraphSnapshot`. It does not produce probabilities or scores and
+   does not import ML or statistics libraries.
+2. **Prediction Model:** Statistically ranks candidates produced by the Attack
+   Path Engine. It cannot invent techniques or paths; it only ranks or weights
+   the supplied candidates.
 
-## Gerekce
+## Rationale
 
-Bircok "AI destekli saldiri tahmini" projesi bu ikisini tek bir kara kutu
-modelde birlestirir. Bunun bedeli **acikanabilirligin (explainability)
-kaybi**dir: Bir SOC analisti "model neden bunu tahmin etti?" diye
-sordugunda, kara kutu bir modelde cevap verilemez.
+Combining both tasks in a black-box model makes it difficult for SOC analysts
+to understand why a prediction was made. The split makes the explanation
+auditable: the Attack Path Engine shows which graph paths were structurally
+possible, and the Prediction Model explains which candidate it ranked higher.
+For a MITRE ATT&CK-based system, this traceability is a central research and
+practical benefit.
 
-Bu ayrimla cevap iki parcaya bolunebilir:
-  - "Yapisal olarak mumkun olanlar bunlardi" → Attack Path Engine ciktisi,
-    tamamen izlenebilir (hangi graf yolu, hangi edge tipi).
-  - "Bunlar arasindan model X'i secti, cunku Y" → Prediction Model ciktisi,
-    sadece bir olasilik dagilimi, uydurma bir senaryo degil.
+## Consequences
 
-MITRE ATT&CK tabanli bir sistemde bu izlenebilirlik, projenin akademik ve
-pratik degerinin buyuk kismini olusturur (bkz. proje on-analizi, madde 3:
-"yenilikci taraf").
+- **Benefits:** Each prediction has an inspectable graph basis. The model can
+  change (for example, Random Forest to GNN) without changing path discovery,
+  and each layer can be tested independently.
+- **Costs:** The Prediction Model cannot propose a path the graph engine
+  considers impossible. If that path was observed, the issue is likely stale
+  or incomplete graph data; the model must not silently compensate for it.
 
-## Sonuclar
+## Enforcing the Boundary in Code
 
-- **Olumlu:** Her tahminin denetlenebilir bir graf-temelli dayanagi vardir;
-  Faz 6'da model degistirmek (Random Forest → GNN) Attack Path Engine'e
-  DOKUNMAZ; unit testler iki katmani bagimsiz test edebilir (deterministik
-  katman icin sabit girdi/cikti testleri, olasiliksal katman icin
-  istatistiksel ozellik testleri).
-- **Olumsuz:** Bu ayrim, Prediction Model'in "hicten" bir senaryo
-  onerememesi anlamina gelir -- eger Attack Path Engine bir yolu graf
-  yapisal olarak imkansiz buluyorsa (orn. network erisimi yok), Prediction
-  Model o yolu ASLA on plana cikaramaz, boyle bir yol gozlemlenmis olsa
-  bile (bu senaryo, graf'in guncel/eksiksiz olmadigi anlamina gelebilir --
-  gercek sorun graf veri kalitesidir, model bunu "duzeltmemelidir").
+`core.models.CandidatePath` intentionally has no `probability` field. The type
+system therefore helps prevent probability calculations in the deterministic
+Attack Path Engine.
 
-## Kod Seviyesinde Zorlanmasi
+## Additional Rationale and Testing Consequences
 
-`core.models.CandidatePath` tipinde bilerek bir `probability` alani YOKTUR.
-Bu, katmanlar arasindaki sinirin sadece dokumantasyonla degil, TIP
-SISTEMIYLE de zorlanmasini saglar -- bir gelistirici yanlislikla Attack
-Path Engine'de olasilik hesaplamaya kalksa bile, donus tipi buna izin
-vermez.
+Many AI-based attack prediction projects combine graph traversal and ranking
+in one black box, making it difficult for a SOC analyst to answer why a
+prediction was made. This split exposes two inspectable answers: which paths
+and edge types were structurally possible, and which candidate the model
+selected with what probability distribution. This traceability is a major
+academic and practical contribution of a MITRE ATT&CK-based system.
+
+The layers can be tested independently: deterministic path discovery with
+fixed input/output cases, and probabilistic ranking with statistical property
+tests. Replacing Random Forest with a GNN must not require changes to the
+Attack Path Engine. Conversely, if a path was observed but is structurally
+impossible in the graph, the graph may be stale or incomplete; the prediction
+model must not silently compensate for graph-quality problems.

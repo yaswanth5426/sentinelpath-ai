@@ -1,4 +1,8 @@
-"""Discovery Detection (T1046) icin testler -- bkz. ADR 0015."""
+"""tests.test_scan_detector
+=========================
+
+Tests for Discovery Detection (T1046); see ADR 0015.
+"""
 
 from datetime import UTC, datetime, timedelta
 
@@ -72,8 +76,8 @@ def test_above_threshold_detects_with_correct_technique() -> None:
 
 
 def test_high_volume_traffic_is_filtered_out() -> None:
-    """Yuksek hacimli baglantilar (orn. bir yedekleme sunucusu) tarama
-    olarak isaretlenmemeli -- sadece dusuk hacimli 'yoklama' baglantilari."""
+    """High-volume connections (e.g. from a backup server) should not be
+    marked as scans; only low-volume probe connections qualify."""
     events = [_event(i, f"host{i}", byte_count=50_000) for i in range(10)]
     profiles = {"ATTACKER": _profile(5.0)}
     edges = detect_scanning(events, baseline_profiles=profiles, window_minutes=5)
@@ -88,8 +92,8 @@ def test_low_volume_traffic_is_detected() -> None:
 
 
 def test_episode_based_emission_avoids_duplicate_explosion() -> None:
-    """Uzun bir 'tarama bolumu' boyunca, ayni hedefe BIRDEN FAZLA kez
-    kenar uretilmemeli -- bkz. modul docstring'i, 'episode' mantigi."""
+    """Repeated connections to the same target during a long scan episode
+    must not inflate the fan-out count."""
     events = [_event(i, f"host{i % 10}") for i in range(30)]
     profiles = {"ATTACKER": _profile(5.0)}
     edges = detect_scanning(events, baseline_profiles=profiles, window_minutes=5)

@@ -1,9 +1,8 @@
-"""
-tests.test_in_memory_baseline
-================================
+"""tests.test_in_memory_baseline
+==============================
 
-Tamamen stdlib'e dayanir (acik esik parametreleriyle pydantic-settings
-bagimliligindan kacinilir -- bkz. Faz 3'teki ayni desen).
+These tests use explicit thresholds to avoid requiring pydantic-settings,
+following the same approach as phase 3.
 """
 
 from __future__ import annotations
@@ -16,7 +15,7 @@ from sentinelpath.baseline_behavior.infrastructure.in_memory_baseline import (
 from sentinelpath.core.models import EventSource, NormalizedEvent
 
 WINDOW_START = datetime(2026, 1, 1, tzinfo=UTC)
-WINDOW_END = datetime(2026, 1, 15, tzinfo=UTC)  # 14 gunluk pencere
+WINDOW_END = datetime(2026, 1, 15, tzinfo=UTC)  # 14-day window
 
 
 def _event(
@@ -51,33 +50,33 @@ def test_no_events_produces_no_profiles() -> None:
 
 def test_events_outside_window_are_excluded() -> None:
     baseline = _extractor()
-    outside_event = _event(day_offset=-5, hour=10)  # pencereden 5 gun once
+    outside_event = _event(day_offset=-5, hour=10)  # Five days before the window
 
     profiles = baseline.recompute([outside_event], WINDOW_START, WINDOW_END)
     assert profiles == []
 
 
 def test_typical_active_hours_requires_frequency_above_threshold() -> None:
-    """host-a, 10 farkli gunde saat 10'da aktif (baskin patern);
-    ayrica 1 gunde (11. gun) saat 3'te tek seferlik bir aktivite var
-    (dusuk frekans -- typical SAYILMAMALI)."""
+    """host-a is active at 10:00 on 10 different days (dominant pattern);
+an additional one-time activity occurs at 03:00 on day 11. host-b is
+active at 02:00 on 3 days (low frequency; should not be typical)."""
 
-    baseline = _extractor()  # esik: 0.15
+    baseline = _extractor()  # threshold: 0.15
     events = [_event(day_offset=d, hour=10) for d in range(10)]
     events.append(_event(day_offset=10, hour=3, target="host-c"))
 
     profiles = baseline.recompute(events, WINDOW_START, WINDOW_END)
     profile = next(p for p in profiles if p.node_id == "host-a")
 
-    assert 10 in profile.typical_active_hours  # 10/11 = %91 -> tipik
-    assert 3 not in profile.typical_active_hours  # 1/11  = %9  -> esigin altinda
+    assert 10 in profile.typical_active_hours  # 10/11 = 91% -> typical
+    assert 3 not in profile.typical_active_hours  # 1/11  = 9% -> below the threshold
 
 
 def test_typical_peer_nodes_requires_recurrence_across_days() -> None:
-    """host-b her gun gorulen bir peer (tipik); host-c sadece 1 gun
-    gorulen bir peer (tipik DEGIL)."""
+    """host-b is a peer observed every day (typical); host-c is observed on
+    only one day (not typical)."""
 
-    baseline = _extractor()  # esik: 0.2
+    baseline = _extractor()  # threshold: 0.2
     events = [_event(day_offset=d, hour=10, target="host-b") for d in range(10)]
     events.append(_event(day_offset=10, hour=3, target="host-c"))
 
@@ -90,7 +89,7 @@ def test_typical_peer_nodes_requires_recurrence_across_days() -> None:
 
 def test_confidence_scales_with_observed_days_vs_requested_window() -> None:
     baseline = _extractor()
-    # 14 gunluk pencerede sadece 7 farkli gunde aktivite var
+    # Activity occurred on only 7 different days in the 14-day window
     events = [_event(day_offset=d, hour=10) for d in range(7)]
 
     profiles = baseline.recompute(events, WINDOW_START, WINDOW_END)
@@ -101,12 +100,12 @@ def test_confidence_scales_with_observed_days_vs_requested_window() -> None:
 
 def test_single_day_of_data_yields_low_confidence() -> None:
     baseline = _extractor()
-    events = [_event(day_offset=0, hour=10)]  # tek gun
+    events = [_event(day_offset=0, hour=10)]  # one day
 
     profiles = baseline.recompute(events, WINDOW_START, WINDOW_END)
     profile = next(p for p in profiles if p.node_id == "host-a")
 
-    assert profile.confidence < 0.1  # 1/14 gun -> cok dusuk guven
+    assert profile.confidence < 0.1  # 1/14 of a day gives very low confidence
 
 
 def test_get_profile_returns_none_before_recompute() -> None:
@@ -126,8 +125,8 @@ def test_get_profile_returns_stored_profile_after_recompute() -> None:
 
 
 def test_recompute_fully_replaces_previous_profiles() -> None:
-    """Ikinci bir recompute() cagrisi, host-a icin eski veriyi degil
-    SADECE yeni verilen event'leri yansitmalidir (tam degistirme)."""
+    """A second recompute() call must reflect only the new events for host-a,
+    replacing the old data completely."""
 
     baseline = _extractor()
     first_events = [_event(day_offset=d, hour=10, source_host="host-a") for d in range(10)]
@@ -137,7 +136,7 @@ def test_recompute_fully_replaces_previous_profiles() -> None:
     second_events = [_event(day_offset=d, hour=10, source_host="host-x") for d in range(5)]
     baseline.recompute(second_events, WINDOW_START, WINDOW_END)
 
-    assert baseline.get_profile("host-a") is None  # artik yok -- tam degistirildi
+    assert baseline.get_profile("host-a") is None  # Fully replaced
     assert baseline.get_profile("host-x") is not None
 
 

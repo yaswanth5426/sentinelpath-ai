@@ -1,4 +1,8 @@
-"""benchmark.domain.metrics icin testler."""
+"""tests.test_benchmark_metrics
+=============================
+
+Tests for benchmark.domain.metrics.
+"""
 
 from datetime import UTC, datetime
 

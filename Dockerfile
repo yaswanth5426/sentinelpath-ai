@@ -1,57 +1,50 @@
 # syntax=docker/dockerfile:1
 #
-# Coklu-asamali build (bkz. ADR 0012, madde 2): `builder` asamasi derleme
-# araclarini icerir, final `runtime` asamasi ise SADECE calisma zamani
-# icin gerekli dosyalari tasir -- guvenlik odakli bir aracin kendi
-# dagitim imajinin saldiri yuzeyini kucultmesi tematik olarak da
-# tutarlidir.
+# Multi-stage build (see ADR 0012, item 2): the `builder` stage contains build
+# tools, while the final `runtime` stage contains only runtime files. Reducing
+# the attack surface of a security tool's own image is also consistent with
+# its purpose.
 
 # ---------------------------------------------------------------------------
-# Asama 1: builder
+# Stage 1: builder
 # ---------------------------------------------------------------------------
 FROM python:3.11-slim AS builder
 
-# networkx/pandas/numpy gibi bilimsel paketlerin bazi surumleri C
-# extension derlemesi gerektirebilir -- bu yuzden builder asamasinda
-# gcc bulunur (runtime asamasinda BULUNMAZ, bkz. asagida).
+# Some versions of scientific packages such as networkx/pandas/numpy may need
+# C extensions compiled, so the builder stage includes gcc (the runtime stage
+# does not; see below).
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build
 
-# Once sadece bagimlilik tanimlarini kopyala -- Docker layer cache'i
-# sayesinde, kaynak kod degistiginde bagimliliklarin yeniden kurulmasi
-# GEREKMEZ (sadece pyproject.toml degisirse yeniden kurulur).
+# Copy dependency definitions first. Docker's layer cache avoids reinstalling
+# dependencies when source code changes; reinstall only when pyproject.toml changes.
 COPY pyproject.toml README.md ./
 COPY src ./src
 
-# Venv icinde kur (sistem Python'unu kirletmemek icin) -- api ekstra
-# grubu (FastAPI + uvicorn) dahil. network/ml/gnn ekstralari BILEREK
-# DAHIL EDILMEDI: bu servis sadece HTTP API'yi sunar, pcap okuma
-# (network) veya model karsilastirma (ml) is'i bu konteynerin
-# sorumlulugunda degildir (bkz. ARCHITECTURE.md, katman ayrimlari).
+# Install in a virtual environment and include the API extras (FastAPI +
+# uvicorn). The network/ml/gnn extras are intentionally excluded: this service
+# only serves the HTTP API; pcap parsing and model comparison are outside this
+# container's responsibility (see ARCHITECTURE.md).
 #
-# NOT: `-e` (editable) DEGIL, normal bir kurulum yapilir. Gerekce: bir
-# editable install, kaynak dizinin YOLUNA (bu asamada /build/src)
-# isaret eden bir referans birakir; bu venv `runtime` asamasina
-# kopyalandiginda o yol ARTIK GECERSIZ olur (bkz. ADR 0012, bu hata
-# Faz 10'da Docker imaji tasarlanirken bulundu). Normal kurulum,
-# paketi venv'in SITE-PACKAGES'ina fiilen KOPYALAR -- bu yuzden
-# konum-bagimsizdir.
+# Use a regular install, not `-e` (editable). An editable install points to
+# the source path (currently /build/src), which is invalid after this virtual
+# environment is copied to the runtime stage. A regular install copies the
+# package into site-packages and is independent of its build path (see ADR 0012).
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir ".[api]"
 
 # ---------------------------------------------------------------------------
-# Asama 2: runtime (final image)
+# Stage 2: runtime (final image)
 # ---------------------------------------------------------------------------
 FROM python:3.11-slim AS runtime
 
-# Guvenlik: root olmayan bir kullanici olustur ve uygulamayi bu
-# kullaniciyla calistir (bir guvenlik aracinin kendi konteyneri root
-# olarak calismamalidir).
+# Security: create a non-root user and run the application as that user. A
+# security tool's container should not run as root.
 RUN groupadd --system sentinelpath && \
     useradd --system --gid sentinelpath --create-home sentinelpath
 
@@ -60,13 +53,11 @@ ENV PATH="/opt/venv/bin:$PATH"
 
 WORKDIR /app
 
-# Statik dashboard dosyalari ACIKCA kopyalanir ve konumu bir ortam
-# degiskeniyle isaret edilir -- bu, wheel'in bu dosyalari fiilen
-# icerip icermedigine dair belirsizlige BAGIMLI KALMAZ (bkz.
-# api/main.py'deki SENTINELPATH_STATIC_DIR yorum). Bu sandbox'ta
-# hatchling kurulu olmadigi icin wheel paketleme davranisi test
-# EDILEMEDI -- bu yuzden konum acikca, Docker seviyesinde garanti
-# altina alinir.
+# Copy dashboard files explicitly and set their location through an environment
+# variable. This does not depend on whether the wheel includes them (see the
+# SENTINELPATH_STATIC_DIR comment in api/main.py). Wheel packaging could not be
+# tested in the original environment because hatchling was unavailable, so the
+# Docker image guarantees the location explicitly.
 COPY src/sentinelpath/static/dashboard ./static/dashboard
 ENV SENTINELPATH_STATIC_DIR=/app/static/dashboard
 
@@ -75,7 +66,7 @@ USER sentinelpath
 
 EXPOSE 8000
 
-# HEALTHCHECK: Faz 9'daki GET /health endpoint'ini kullanir.
+# HEALTHCHECK: Uses the GET /health endpoint.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)" || exit 1
 

@@ -2,24 +2,21 @@
 collector.domain.ports
 =======================
 
-NEDEN Protocol, NEDEN ABC DEGIL?
+WHY Protocol INSTEAD OF ABC?
 ---------------------------------
-Python'da soyut arayuz tanimlamanin iki yolu var: `abc.ABC` (nominal
-subtyping -- somut sinif acikca `class X(CollectorPort)` yazip miras almali)
-ve `typing.Protocol` (structural subtyping -- bir sinif, imzasi uyuyorsa
-otomatik olarak o tipten sayilir, miras almasina gerek yok, "duck typing"in
-tip-guvenli hali).
+Python has two common ways to define abstract interfaces: `abc.ABC` (nominal
+subtyping; a concrete class must explicitly inherit from `CollectorPort`) and
+`typing.Protocol` (structural subtyping; a class matches the type automatically
+if its signatures conform, without inheritance—the type-safe form of duck typing).
 
-Bu projede Protocol'u tercih ediyoruz cunku:
-  1. Test yazarken sahte (mock/fake) adapter'lar gercek porttan miras almak
-     ZORUNDA kalmiyor -- sadece ayni metod imzasina sahip olmasi yeterli.
-     Bu, unit testlerde bagimliliklari azaltir.
-  2. Ileride disaridan (baska bir pip paketinden) gelen bir adapter'i
-     projeye entegre etmek istersek, o paketin bizim ABC'mizden haberdar
-     olmasina gerek kalmaz -- sadece imzayi karsilamasi yeterlidir.
+This project prefers Protocol because:
+  1. Fake/mock adapters in tests do not need to inherit from the port; matching
+     the method signature is enough, reducing unit-test dependencies.
+  2. An adapter from an external pip package can be integrated without that
+     package knowing about our ABC; it only needs to match the interface.
 
-Bu Faz 1'de yalnizca ARAYUZ (sozlesme) tanimlanir. Somut implementasyon
-(infrastructure/ klasoru) Faz 2'de (Network Parser) yazilacaktir.
+Phase 1 defines only the interface (contract). The concrete implementation
+in `infrastructure/` is added in Phase 2 (Network Parser).
 """
 
 from __future__ import annotations
@@ -31,25 +28,23 @@ from sentinelpath.core.models import NormalizedEvent
 
 
 class CollectorPort(Protocol):
-    """Ham veri kaynagini (pcap, Sysmon log, auth.log, sentetik JSON, ...)
-    standart NormalizedEvent listesine ceviren her adapter'in uymasi
-    gereken sozlesme.
+    """Contract for adapters that convert raw sources (pcap, Sysmon logs,
+    auth.log, synthetic JSON, and others) into a standard NormalizedEvent list.
 
-    Tasarim notu: `collect()` metodu bir zaman araligi (`since`) parametresi
-    alir, TUM veriyi degil. Bunun nedeni Baseline Behavior Engine'in
-    (Faz 5) periyodik/artimli (incremental) calisacak olmasi -- her seferinde
-    bastan tum veriyi okumak, veri hacmi buyudukce olceklenmeyen bir
-    tasarim hatasi olurdu.
+    Design note: `collect()` accepts a time boundary (`since`) instead of
+    always reading all data. Baseline Behavior Engine (Phase 5) runs
+    periodically and incrementally; rereading everything each time would not
+    scale as data volume grows.
     """
 
     def collect(self, since: datetime | None = None) -> list[NormalizedEvent]:
-        """Belirtilen zamandan itibaren biriken olaylari normallestirilmis
-        formatta dondurur. `since=None` ise mevcut tum veriyi okur (ornegin
-        ilk calistirma / soguk baslangic (cold start) senaryosu).
+        """Return accumulated events from the specified time in normalized
+        format. If `since=None`, read all available data (for example, on the
+        first run or during a cold start).
         """
         ...
 
     def source_name(self) -> str:
-        """Bu adapter'in hangi veri kaynagini temsil ettigini dondurur
-        (loglama ve hata ayiklama icin, orn. 'sysmon_file_adapter')."""
+        """Return the data source represented by this adapter (for logging
+        and debugging, e.g. 'sysmon_file_adapter')."""
         ...

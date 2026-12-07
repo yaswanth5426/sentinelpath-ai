@@ -1,4 +1,8 @@
-"""LANLFlowsCollector ve yardimci fonksiyonlari icin testler -- bkz. ADR 0014."""
+"""tests.test_lanl_flows_adapter
+=============================
+
+Tests for LANLFlowsCollector and its helper functions; see ADR 0014.
+"""
 
 import gzip
 from datetime import datetime, timedelta
@@ -40,8 +44,8 @@ def test_unknown_port_produces_event_without_technique(tmp_path: Path) -> None:
 
 
 def test_named_port_code_does_not_crash(tmp_path: Path) -> None:
-    """LANL bazen dst_port alaninda 'N####' gibi isimlendirilmis kodlar
-    kullanir -- int() basarisiz olsa bile crash etmemeli."""
+    """LANL sometimes uses named codes such as N#### in dst_port;
+    a failed int() conversion must not crash the collector."""
     flows_path = tmp_path / "flows.txt.gz"
     _write_flows_gz(flows_path, ["1,0,C1,100,C2,N10451,6,10,200"])
 
@@ -74,7 +78,7 @@ def test_since_filter_excludes_older_events(tmp_path: Path) -> None:
 
 def test_malformed_line_is_skipped(tmp_path: Path) -> None:
     flows_path = tmp_path / "flows.txt.gz"
-    _write_flows_gz(flows_path, ["eksik,kolon,sayisi", "1,0,C1,100,C2,445,6,10,200"])
+    _write_flows_gz(flows_path, ["missing,column,count", "1,0,C1,100,C2,445,6,10,200"])
 
     events = LANLFlowsCollector(str(flows_path)).collect()
 

@@ -2,17 +2,17 @@
 baseline_behavior.infrastructure.in_memory_baseline
 =======================================================
 
-BaselineBehaviorPort'un stateful implementasyonu. DIKKAT: Bu, projede
-STATEFUL olan ilk adapter'dir -- Graph Builder (Faz 4) bilerek stateless
-tasarlanmisti, ama Baseline Behavior'in kendi doga geregi (recompute()
-[yavas/batch] ile get_profile() [hizli/senkron] arasindaki ayrim, bkz.
-Faz 1 ports.py aciklamasi) ic durum tutmayi GEREKTIRIR.
+Stateful implementation of BaselineBehaviorPort. Note: this is the first
+stateful adapter in the project. The Graph Builder (phase 4) was designed
+to be stateless, but Baseline Behavior must maintain state because
+recompute() is slow/batch-oriented while get_profile() is fast/synchronous
+(see the phase 1 ports.py notes).
 
-"InMemory" onekinin anlami: profiller sadece bellekte tutulur, kalici
-degildir (process yeniden baslarsa kaybolur). MVP icin yeterlidir --
-gercek bir dagitik/production dagitimda bu SQLite/PostgreSQL'e
-(pyproject.toml'daki mevcut bagimlilik) yazan bir adapter ile
-degistirilebilir, port sozlesmesine dokunmadan.
+The "InMemory" prefix means profiles are stored only in memory and are
+not persistent (they are lost when the process restarts). This is enough
+for the MVP; a production distributed deployment can replace this with an
+adapter backed by SQLite or PostgreSQL (already listed in pyproject.toml)
+without changing the port contract.
 """
 
 from __future__ import annotations
@@ -25,9 +25,9 @@ from sentinelpath.core.models import BaselineProfile, NormalizedEvent
 
 
 class InMemoryBaselineBehavior:
-    """BaselineBehaviorPort'u bellek-ici bir sozluk ile karsilayan
-    adapter. `domain.ports.BaselineBehaviorPort`'tan miras ALMAZ
-    (Protocol, yapisal tiplemedir).
+    """Adapter implementing BaselineBehaviorPort with an in-memory
+    dictionary. It does not inherit from `domain.ports.BaselineBehaviorPort`
+    because Protocol uses structural typing.
     """
 
     def __init__(
@@ -36,14 +36,14 @@ class InMemoryBaselineBehavior:
         peer_day_fraction_threshold: float | None = None,
         scan_window_minutes: int = 5,
     ) -> None:
-        # scan_window_minutes: T1046 tespiti icin kayan pencere boyutu
-        # (bkz. ADR 0015). Settings'e tasinmadi -- YAGNI, tek bir sabit
-        # deger MVP icin yeterli, gerektiginde config'e tasinabilir.
+        # scan_window_minutes: sliding-window size for T1046 detection
+        # (see ADR 0015). It is not in Settings because one fixed MVP value
+        # is sufficient; it can move to config if needed.
         self._scan_window_minutes = scan_window_minutes
         if hour_frequency_threshold is None or peer_day_fraction_threshold is None:
-            # Lazy import: RuleBasedFeatureExtractor'daki (Faz 3) ayni
-            # prensip -- acik parametrelerle kullanildiginda
-            # pydantic-settings kurulu olmayan ortamlarda da calisabilsin.
+            # Lazy import, following the same principle as RuleBasedFeatureExtractor
+            # (phase 3): explicit parameters work even when pydantic-settings
+            # is not installed.
             from sentinelpath.config.settings import get_settings
 
             settings = get_settings()
@@ -79,11 +79,11 @@ class InMemoryBaselineBehavior:
         for host, host_events in events_by_host.items():
             profiles.append(self._build_profile(host, host_events, requested_days))
 
-        # Tam degistirme (full replace): her recompute() cagrisi, bir
-        # onceki durumu SIFIRLAR. Kismi/artimli guncelleme YAPILMAZ --
-        # bu, "recompute() her zaman verilen event kumesinden TAM bir
-        # baseline uretir" garantisini basitlestirir (bkz. modul
-        # docstring'i, Faz 4'teki stateless felsefeyle karsilastirma).
+        # Full replacement: each recompute() call resets prior state. No
+        # partial or incremental update is made. This makes the guarantee
+        # simple: recompute() always builds a complete baseline from the
+        # supplied events (see the module docstring and the stateless
+        # approach used in phase 4).
         self._profiles = {p.node_id: p for p in profiles}
         return profiles
 
@@ -131,21 +131,21 @@ class InMemoryBaselineBehavior:
     def _typical_max_targets_per_window(
             self, host_events: list[NormalizedEvent]
     ) -> float | None:
-        """Tukey IQR yontemiyle, bu host icin 'normal' sayilan bir zaman
-        penceresindeki (self._scan_window_minutes) MAKSIMUM farkli hedef
-        sayisini turetir. Faz B / ADR 0015'te T1046 (Network Service
-        Discovery) tespiti icin eklendi.
+        """Use Tukey's IQR method to derive the maximum number of
+        distinct targets considered normal for this host in a time window
+        (self._scan_window_minutes). Added for T1046 (Network Service
+        Discovery) detection in phase B / ADR 0015.
 
-        Kasitli olarak REDTEAM.TXT'e (veya baska bir ground truth'a)
-        HICBIR sekilde bakmaz -- esik, sadece bu host'un kendi gozlemlenen
-        dagilimindan turetilir (bkz. ADR 0015, "sizinti onleme" bolumu).
+        This deliberately does not inspect REDTEAM.TXT or other ground
+        truth. The threshold is derived only from this host's observed
+        distribution (see the leakage prevention section of ADR 0015).
         """
         targeted_events = sorted(
             (e for e in host_events if e.target_host is not None),
             key=lambda e: e.timestamp,
         )
         if len(targeted_events) < 4:
-            # Anlamli bir IQR icin yeterli veri yok.
+            # Not enough data for a meaningful IQR.
             return None
 
         window = timedelta(minutes=self._scan_window_minutes)
@@ -164,7 +164,7 @@ class InMemoryBaselineBehavior:
             fanout_per_window.append(len(seen_targets))
 
         if len(set(fanout_per_window)) < 2:
-            # Dagilimda hic varyasyon yok -- IQR anlamsiz olur.
+            # The distribution has no variation, so IQR is not meaningful.
             return None
 
         try:

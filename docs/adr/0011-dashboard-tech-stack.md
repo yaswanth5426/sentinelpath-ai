@@ -1,58 +1,40 @@
-# ADR 0011: Dashboard teknoloji secimi -- FastAPI JSON API + statik HTML/vanilla JS
+# ADR 0011: Dashboard Technology
 
-**Durum:** Kabul edildi
-**Tarih:** Faz 9
-**Baglam:** Dashboard (sistem promptunun orijinal 10 fazlik yol haritasinda Faz 9)
+**Status:** Accepted
+**Context:** Providing a visual interface for the API
 
-## Karar
+## Decision
 
-Dashboard, **FastAPI tabanli bir JSON API** ile **statik bir HTML/vanilla
-JS sayfasi** olarak insa edilecektir. Graf gorsellestirmesi icin CDN
-uzerinden yuklenen `vis-network` kutuphanesi kullanilacaktir. React/Vue
-gibi bir JS framework'u veya Streamlit KULLANILMAYACAKTIR.
+Use FastAPI to serve a static HTML/CSS/JavaScript dashboard. Keep pure
+JavaScript functions independent of DOM and network I/O so they can be tested
+under Node.js.
 
-## Gerekce
+## Rationale
 
-| Yaklasim | Degerlendirme |
-|---|---|
-| Streamlit | Hizli gelistirme sunar ama proje tech stack'inde (pyproject.toml) yer almiyor; Python-only render modeli, sistem promptunun acikca istedigi "FastAPI" hedefiyle celisir |
-| React/Vue + npm build zinciri | MVP icin oransiz karmasiklik -- bundler, node_modules, ayri bir build adimi gerektirir; proje tech stack'i bunu icermiyor |
-| Statik HTML + vanilla JS + FastAPI JSON API | Sifir ekstra build araci; API'nin kendisi "urun" olarak kalir -- bir SOC ekibi dashboard'u hic kullanmadan API'yi kendi araclarina (SOAR, SIEM) entegre edebilir |
+The dashboard is a thin presentation layer for the existing pipeline and does
+not need a frontend framework or a separate build system. Static assets served
+by FastAPI keep deployment simple and work with the project's framework
+independence principles. Pure functions remain testable without a browser.
 
-**Karar: Statik HTML + vanilla JS + FastAPI.** Bu, ADR 0001'deki
-"erken optimizasyon yapma" mantiginin bir baska uygulamasidir -- bir
-JS framework'unun getirecegi deger (bilesen yeniden kullanimi, state
-yonetimi), tek sayfalik bir MVP dashboard icin henuz gerekcelendirilemez.
+## Consequences
 
-## Kritik Mimari Karar: Orchestrator/API Ayrimi
+Node.js tests cover pure dashboard logic. Browser-only rendering and actual HTTP
+behavior require an environment with a browser and the running API; they are
+not covered by those pure-function tests.
 
-Bu fazda, gelistirme ortaminda (bu sandbox) `pydantic`/`fastapi`
-KURULU DEGIL ve internet erisimi kapali oldugu icin API katmani
-CALISTIRILARAK DOGRULANAMADI. Bu, Faz 2'deki (Scapy) ayni kisitlamadir
-ve AYNI cozum uygulanmistir:
+## API Boundary and Validation History
 
-- **`PipelineOrchestrator`** (saf Python, HICBIR web framework'une
-  bagimli degil) -- tum 8 fazi (Feature Extraction -> ... -> Reporting)
-  zincirleyen is mantigi. Bu sinif bu sandbox'ta TAM olarak test edildi.
-- **`api/main.py`** (FastAPI, ince katman) -- SADECE HTTP istek/yanit
-  donusumunu yapar, orchestrator'i cagirir. Bu dosya sadece sozdizimi
-  seviyesinde dogrulanabildi.
+The pipeline work is kept in a pure-Python `PipelineOrchestrator`, independent
+of web frameworks. The FastAPI `api/main.py` layer performs only HTTP
+request/response conversion and calls the orchestrator. This applies ADR 0003's
+separation of framework I/O from pure logic at a web-framework boundary. It
+also permits CLI or Slack-bot callers and lets the orchestrator be fully tested
+without FastAPI.
 
-Bu ayrim, ADR 0003'teki "framework I/O ile saf mantigin ayrilmasi"
-deseninin bu kez bir web framework'u (Scapy yerine FastAPI) icin
-uygulanmis halidir -- ayni prensip, farkli bir framework sinirinda.
-
-## Sonuclar
-
-- **Olumlu:** `PipelineOrchestrator` framework'ten bagimsiz oldugu icin
-  hem test edilebilir hem de ileride FastAPI disinda baska bir arayuz
-  (orn. bir CLI, bir Slack bot) tarafindan da kullanilabilir.
-- **Olumsuz:** API katmaninin GERCEK HTTP davranisi (routing, hata
-  kodlari, Pydantic dogrulama hatalari) kullanicinin kendi ortaminda
-  `pip install -e ".[api]"` sonrasi test edilmelidir.
-
-## Test
-Not (güncelleme): Dashboard, 08.09.2026'te gercek bir tarayicida ucdan uca
-test edildi ve calisti -- risk skoru tablosu, oneriler ve vis-network
-grafigi dogru sekilde render edildi. Yukaridaki "dogrulanamadi" notu
-artik gecerli degil, tarihsel kayit olarak birakiliyor.
+At the time the API was first written, FastAPI/Pydantic were unavailable in
+the offline development sandbox, so the HTTP layer could only be syntax-checked;
+API behavior required `pip install -e ".[api]"` in an environment with the
+extras. That limitation was later superseded: the dashboard was tested
+end-to-end in a real browser on 2026-09-08, and the risk table, recommendations,
+and vis-network graph rendered correctly. The earlier note is retained here
+as historical context, not as the current validation status.

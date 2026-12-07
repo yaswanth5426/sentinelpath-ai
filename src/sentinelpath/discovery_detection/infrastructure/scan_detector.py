@@ -2,27 +2,26 @@
 discovery_detection.infrastructure.scan_detector
 ====================================================
 
-MITRE ATT&CK Discovery taktigindeki T1046 (Network Service Discovery)
-icin istatistiksel esik-tabanli tespit. Bagimsiz bir modul (bkz.
-ADR 0015) -- Graph Builder'a (Faz 4) veya baska hicbir mevcut modulun
-koduna DOKUNMAZ. Urettigi GraphEdge listesi, mevcut
-merge_static_topology() mekanizmasiyla disaridan graf'a eklenir.
+Statistical threshold-based detection of T1046 (Network Service Discovery),
+a MITRE ATT&CK Discovery technique. This independent module (see ADR 0015)
+does not modify the Graph Builder (phase 4) or any existing module. Its
+GraphEdge output is added to the graph through merge_static_topology().
 
-Kasitli olarak REDTEAM.TXT'e (veya baska bir ground truth'a) HICBIR
-sekilde bakmaz -- ne esik secimi (bkz. InMemoryBaselineBehavior,
-Tukey IQR) ne bu dosyadaki agirlik formulu ground truth'a gore
-ayarlanmistir (bkz. ADR 0015, "sizinti onleme" bolumu).
+It deliberately does not inspect REDTEAM.TXT or other ground truth. Neither
+the threshold selection (see InMemoryBaselineBehavior and Tukey's IQR) nor
+the weight formula in this module is tuned against ground truth (see the
+leakage prevention section of ADR 0015).
 
-Iki bagimsiz sinyal birlikte kullanilir:
-  1. Fan-out: host'un kendi baseline'ina gore ANORMAL sayida farkli
-     hedefe baglanmasi (bkz. BaselineProfile.typical_max_targets_per_window).
-  2. Dusuk hacim (VARSA): flows-tabanli veri kaynaklarinda (orn. LANL
-     flows.txt), meta['byte_count'] mevcutsa, gercek veri transferi
-     DEGIL, sadece "yoklama" niteliginde dusuk hacimli baglantilar
-     aranir -- bu, yuksek-fan-out ama yuksek-hacimli MESRU trafigi
-     (orn. bir yedekleme sunucusu) elemek icindir. Bu meta alani
-     mevcut degilse (orn. pcap-tabanli Collector), sadece fan-out
-     sinyaline guvenilir -- bu, ACIKCA belgelenen bir sinirlamadir.
+Two independent signals are used together:
+  1. Fan-out: the host connects to an unusually high number of distinct
+     targets compared with its own baseline
+     (BaselineProfile.typical_max_targets_per_window).
+  2. Low volume, when available: for flow-based sources (e.g. LANL
+     flows.txt) with meta['byte_count'], detect low-volume probing rather
+     than actual data transfer. This filters out legitimate high-fan-out,
+     high-volume traffic (e.g. from a backup server). If this metadata is
+     unavailable (e.g. for the pcap Collector), rely on fan-out alone; this
+     limitation is documented explicitly.
 """
 
 from __future__ import annotations
@@ -42,9 +41,9 @@ logger = get_logger(__name__)
 
 TECHNIQUE_ID = "T1046"
 
-# Bir baglantinin "yoklama" (dusuk hacim) sayilmasi icin ust sinir.
-# Tipik bir SYN+RST/ACK denemesi bunun cok altindadir; gercek bir veri
-# transferi (dosya erisimi, RDP oturumu) genelde bunu asar.
+# Upper bound for treating a connection as a low-volume probe. A typical
+# SYN+RST/ACK attempt is far below this; real data transfer (file access or
+# an RDP session) usually exceeds it.
 LOW_VOLUME_BYTE_THRESHOLD = 1024
 
 
@@ -53,12 +52,12 @@ def detect_scanning(
     baseline_profiles: dict[str, BaselineProfile],
     window_minutes: int = 5,
 ) -> list[GraphEdge]:
-    """Her host icin, kendi baseline esigini asan fan-out donemlerini
-    ("tarama bolumu") tespit edip T1046 iliskili GraphEdge'ler uretir.
+    """Detect fan-out episodes exceeding each host's baseline threshold
+    and produce T1046-related GraphEdges.
 
-    Baseline profili olmayan (veya typical_max_targets_per_window'u
-    None olan) host'lar icin HICBIR tespit yapilmaz (bkz. ADR 0006,
-    0010, 0015 ile ayni "yetersiz veriyle iddiada bulunma" ilkesi).
+    No detection is made for hosts without a baseline profile or with a
+    None typical_max_targets_per_window, following the principle of not
+    making claims from insufficient data (see ADRs 0006, 0010, and 0015).
     """
     edges: list[GraphEdge] = []
     window = timedelta(minutes=window_minutes)
@@ -142,8 +141,8 @@ def _passes_volume_check(window_events: list[NormalizedEvent]) -> bool:
                 byte_count=e.metadata.get("byte_count"),
             )
     if not volumes:
-        # Bu veri kaynagi hacim bilgisi tasimiyor (orn. pcap Collector)
-        # -- sadece fan-out sinyaline guveniliyor (bkz. modul docstring'i).
+        # This data source has no volume information (e.g. pcap Collector), so
+        # rely on the fan-out signal alone (see the module docstring).
         return True
     average = sum(volumes) / len(volumes)
     return average < LOW_VOLUME_BYTE_THRESHOLD

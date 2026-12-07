@@ -2,20 +2,18 @@
 collector.infrastructure.packet_record
 ========================================
 
-PacketRecord, Scapy'den (veya baska bir paket yakalama kutuphanesinden)
-TAMAMEN bagimsiz, saf bir veri tipidir.
+PacketRecord is a pure data type entirely independent of Scapy or any other
+packet-capture library.
 
-MIMARI GEREKCE
+ARCHITECTURAL RATIONALE
 --------------
-Bu tipin var olma nedeni, packet_translation.py'nin scapy'ye bagimli
-olmamasini saglamaktir. pcap_adapter.py (Scapy'ye bagimli TEK dosya),
-her Scapy paketini bu tipe cevirir; geri kalan tum mantik (port -> MITRE
-teknigi eslemesi gibi) bu saf tip uzerinden calisir ve bu sayede Scapy
-kurulu olmadan bile test edilebilir.
+This type allows packet_translation.py to remain independent of Scapy.
+pcap_adapter.py, the only Scapy-dependent file, converts each Scapy packet to
+this type. All remaining logic, including port-to-MITRE-technique mapping,
+uses this pure type and can be tested without Scapy installed.
 
-Bu, Faz 1'de core.models icin uyguladigimiz "framework'ten bagimsiz ic
-temsil" prensibinin, tek bir modul icinde bir kademe daha derine
-uygulanmis halidir.
+This extends the framework-independent internal representation principle used
+for core.models in Phase 1 by one more layer within the Collector module.
 """
 
 from __future__ import annotations
@@ -33,12 +31,12 @@ class TransportProtocol(StrEnum):
 
 @dataclass(frozen=True)
 class PacketRecord:
-    """Tek bir ag paketinin/akisinin, framework-bagimsiz temsili.
+    """Framework-independent representation of one network packet/flow.
 
-    Not: Bu bir NormalizedEvent DEGILDIR (core.models'e ait degildir).
-    Bu tip, yalnizca Collector'in ic cevrim surecine (Scapy -> ortak
-    format -> NormalizedEvent) ait bir ara adimdir; pipeline'in geri
-    kalan katmanlari bu tipten haberdar degildir ve olmamalidir.
+    Note: This is not a NormalizedEvent from core.models. It is an
+    intermediate type used only inside the Collector conversion
+    (Scapy -> common format -> NormalizedEvent); downstream pipeline layers
+    neither know about it nor should they.
     """
 
     timestamp: datetime

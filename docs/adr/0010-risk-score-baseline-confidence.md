@@ -1,59 +1,44 @@
-# ADR 0010: RiskScore'a baseline_confidence eklenmesi (ana formule DEGIL, ayri baglam olarak)
+# ADR 0010: Keep Baseline Confidence as Separate Risk Context
 
-**Durum:** Kabul edildi
-**Tarih:** Faz 7
-**Baglam:** `core/models.py` RiskScore (Faz 1), `risk_scoring/domain/ports.py` (Faz 1)
+**Status:** Accepted
+**Context:** Risk score interpretation when baseline data is limited
 
-## Karar
+## Decision
+
+Add `baseline_confidence` to `RiskScore` as a separate context field. Do not
+include it in the main risk-score formula.
+
+## Rationale
+
+There is no universally correct rule for whether low baseline confidence should
+raise or lower a risk score. Changing the score would make the result depend on
+an uncertain policy choice. Keeping confidence visible lets analysts interpret
+the score alongside how much baseline data supports it.
+
+The risk-score calculation remains backward compatible. The field reports
+confidence without silently changing the meaning of the score.
+
+## Signature and Policy History
+
+The Phase 1 `score()` accepted only `PredictionResult`. Phase 7 adds an
+optional `baseline_profiles` argument and `baseline_confidence` to `RiskScore`:
 
 ```python
-@dataclass(frozen=True)
-class RiskScore:
-    target_node: str
-    technique_id: str
-    probability: float
-    asset_criticality: float
-    technique_severity: float
-    score: float
-    baseline_confidence: float | None = field(default=None)  # YENI
-```
-
-```python
-# Faz 1 (eski):
-def score(self, prediction: PredictionResult) -> list[RiskScore]: ...
-
-# Faz 7 (yeni):
 def score(
-    self, prediction: PredictionResult, baseline_profiles: list[BaselineProfile] | None = None
+    self, prediction: PredictionResult,
+    baseline_profiles: list[BaselineProfile] | None = None,
 ) -> list[RiskScore]: ...
 ```
 
-## Gerekce
+A Phase 6 demo had described risk as probability ? confidence ? criticality,
+but the original `RiskScore` had no confidence field. The unresolved policy
+question is whether low confidence should raise the score (uncertainty calls
+for caution) or lower it (the claim is less reliable). There is no universal
+answer, and selecting a multiplier without labeled feedback would be
+arbitrary. Reporting can show, for example, a score of 75 alongside a 7%
+baseline confidence from one observed day, leaving the final interpretation
+to the analyst.
 
-Faz 6'nin demo ciktisinda acikca soylenmis bir taahhut vardi: "risk
-skoru = olasilik x guven x kritiklik". Ama Faz 1'in RiskScore modelinde
-guven (confidence) icin hic alan yoktu.
-
-**Neden ana formule CARPAN olarak eklenmedi:** Faz 6'da BaselineProfile
-ile ilgili benzer bir tartisma yapilmisti (bkz. Faz 6 implementasyon
-notlari) -- dusuk confidence'in skoru YUKSELTMESI mi (cunku ne
-olacagini bilmiyoruz, temkinli olmali) yoksa DUSURMESI mi (cunku
-iddiamizin kendisi guvenilir degil) gerektigi, TEK bir "doğru" cevabi
-olmayan bir tasarim sorusudur -- gercek etiketli geri bildirim
-olmadan bu isareti secmek keyfi olurdu.
-
-Bu yuzden confidence'i formulun DISINDA, ayri bir baglam alani olarak
-tasiyoruz. Faz 8 (Reporting), bir SOC analistine "skor %75, AMA bu
-host icin baseline verimiz sadece 1 gunluk (guven %7)" gibi ikisini
-YAN YANA gosterebilir -- nihai yorumu insana birakmak, yanlis bir
-carpan secmekten daha guvenli bir MVP karari.
-
-## Sonuclar
-
-- **Olumlu:** Risk skorunun HESAPLANMASI degismedi (geriye donuk
-  uyumlu formul); confidence EK bilgi olarak sunuluyor.
-- **Olumsuz:** `score()` artik opsiyonel bir `baseline_profiles`
-  parametresi aliyor -- cagiran taraf bunu saglamazsa
-  `baseline_confidence` alani `None` kalir (bilgi eksikligi acikca
-  isaretlenir, sessizce 0.0 gibi yanlis-yorumlanabilir bir deger
-  verilmez).
+The formula itself remains unchanged and backward compatible. If callers omit
+`baseline_profiles`, the field remains `None`; missing evidence is explicit
+rather than being represented by a potentially misleading 0.0.

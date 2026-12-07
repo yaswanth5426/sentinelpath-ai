@@ -2,25 +2,23 @@
 collector.infrastructure.lanl_auth_adapter
 ==============================================
 
-LANL auth.txt dosyasini NormalizedEvent listesine cevirir, ADR 0014'teki
-UC KATMANLI MITRE teknik siniflandirmasini uygular. Format (gercek
-veriden dogrulandi):
+Convert the LANL auth.txt file into NormalizedEvent values and apply the
+three-tier MITRE technique classification from ADR 0014. The format was
+verified against the real dataset:
 
     time,src_user@domain,dst_user@domain,src_computer,dst_computer,
     auth_type,logon_type,orientation,outcome
 
-REDTEAM.TXT'E HICBIR SEKILDE BAKMAZ (bkz. ADR 0014/0015, "sizinti
-onleme"). Teknik atamasi SADECE bu dosyanin kendi semasina ve (varsa)
-flows.txt capraz dogrulamasina dayanir.
+This adapter never consults REDTEAM.TXT (see leakage prevention in ADRs 0014
+and 0015). Technique assignment is based only on this file's schema and,
+where available, cross-validation against flows.txt.
 
-ONEMLI NORMALIZASYON NOTU: LANL'in ham 'outcome' degerleri ("Success",
-"Fail") pipeline'in geri kalaniyla UYUMSUZDUR --
-graph_builder/infrastructure/networkx_adapter.py 'outcome' == "success"
-(kucuk harf) bekler, feature_extraction/infrastructure/rule_based_extractor.py
-ise "failure" (tam kelime) bekler. Bu adapter bu iki degeri DOGRU
-formata cevirir -- aksi halde LANL verisinden hicbir AUTHENTICATES_TO
-kenari uretilmez VE failed_auth_ratio sessizce hep 0.0 doner (gercek
-calistirmada bulunup duzeltilmis bir hata).
+IMPORTANT NORMALIZATION NOTE: LANL's raw outcome values ("Success", "Fail")
+do not match the rest of the pipeline. Graph Builder expects lowercase
+"success", while Feature Extraction expects the full word "failure". This
+adapter normalizes both values; otherwise, LANL data would produce no
+AUTHENTICATES_TO edges and failed_auth_ratio would silently remain 0.0. This
+bug was found and fixed during a real-data run.
 """
 
 from __future__ import annotations
@@ -43,17 +41,16 @@ IGNORED_LOGON_TYPES = frozenset(
 )
 
 NETWORK_LOGON_TYPES = frozenset({"Network", "NetworkCleartext"})
-REMOTE_INTERACTIVE = "RemoteInteractive"  # Windows logon type 10 -- SADECE RDP
+REMOTE_INTERACTIVE = "RemoteInteractive"  # Windows logon type 10 — RDP only.
 
 _OUTCOME_NORMALIZATION = {"success": "success", "fail": "failure"}
 
 
 class LANLAuthCollector:
-    """CollectorPort implementasyonu: LANL auth.txt -> NormalizedEvent.
+    """CollectorPort implementation: LANL auth.txt -> NormalizedEvent.
 
-    flow_index verilmezse (None), Katman 2 (flows.txt capraz dogrulama)
-    hic denenmez -- tum "Network" tipi olaylar dogrudan Katman 3'e
-    (genel T1021, dusuk guven) duser.
+    If flow_index is None, Layer 2 (flows.txt cross-validation) is skipped;
+    all "Network" events go directly to Layer 3 (general T1021, low confidence).
     """
 
     def __init__(

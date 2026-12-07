@@ -1,13 +1,12 @@
-"""
-tests.test_packet_translation
+"""tests.test_packet_translation
 ================================
 
-Bu test dosyasi BILEREK scapy'ye bagimli DEGILDIR -- packet_translation.py
-ile ayni "saf mantik" sinirini paylasir. PacketRecord'lari elle kurup
-dogrudan translate_packet()/translate_packets() cagirir.
+This test deliberately does not depend on Scapy; it shares the pure-logic
+boundary of packet_translation.py. PacketRecords are built by hand and
+translate_packet()/translate_packets() are called directly.
 
-Bu, Faz 2'nin mimari kararinin (Scapy I/O ile domain mantiginin ayrilmasi)
-somut faydasidir: bu testler Scapy kurulu olmasa bile calisir.
+This demonstrates the practical benefit: these tests run even when Scapy
+is not installed.
 """
 
 from __future__ import annotations
@@ -94,7 +93,7 @@ def test_event_id_differs_for_different_records() -> None:
 
 def test_translate_packets_filters_none_results() -> None:
     records = [
-        _record(dst_port=3389),  # gecerli -> event
+        _record(dst_port=3389),  # Valid record produces an event
         _record(src_ip="10.0.0.5", dst_ip="10.0.0.5"),  # self-trafik -> None
         _record(protocol=TransportProtocol.OTHER),  # ICMP vb. -> None
     ]

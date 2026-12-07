@@ -2,10 +2,9 @@
 scripts/lanl_full_pipeline_demo.py
 =====================================
 
-Faz B: C17693 (redteam.txt'ten dogrulanmis GERCEK saldirgan) icin,
-TAM pipeline'i (PipelineOrchestrator uzerinden -- Faz 9'da zaten test
-edilmis, dashboard'un da kullandigi AYNI yol) gercek LANL verisiyle
-calistirir.
+Phase B: Run the complete pipeline with real LANL data for C17693, an attacker
+confirmed in redteam.txt. The pipeline uses PipelineOrchestrator, the same
+path exercised in Phase 9 and used by the dashboard.
 """
 
 import json
@@ -28,48 +27,48 @@ _start = time.time()
 
 def checkpoint(label):
     elapsed = time.time() - _start
-    print(f"[{elapsed/60:.1f} dk] {label}")
+    print(f"[{elapsed/60:.1f} min] {label}")
 
 WINDOW_START = LANL_VIRTUAL_EPOCH + timedelta(days=1)
 WINDOW_END = LANL_VIRTUAL_EPOCH + timedelta(days=2)
-START_NODE = "C17693"  # bkz. ADR 0015 -- redteam.txt'ten dogrulanmis gercek saldirgan
+START_NODE = "C17693"  # See ADR 0015; attacker confirmed in redteam.txt.
 
-print("flows.txt okunuyor...")
+print("Reading flows.txt...")
 flows_collector = LANLFlowsCollector("scripts/lanl_data/flows.txt.gz")
 flow_events = flows_collector.collect(
     since=WINDOW_START, until=WINDOW_END, progress_every_lines=2_000_000
 )
-print(f"  {len(flow_events)} flow event")
-checkpoint(f"flows.txt bitti ({len(flow_events)} event)")
+print(f"  {len(flow_events)} flow events")
+checkpoint(f"Finished flows.txt ({len(flow_events)} events)")
 
 flow_index = build_flow_technique_index(flow_events)
 
-print("\nauth.txt okunuyor...")
+print("\nReading auth.txt...")
 auth_collector = LANLAuthCollector("scripts/lanl_data/auth.txt.gz", flow_index=flow_index)
 auth_events = auth_collector.collect(
     since=WINDOW_START, until=WINDOW_END, progress_every_lines=2_000_000
 )
-print(f"  {len(auth_events)} auth event")
-checkpoint(f"auth.txt bitti ({len(auth_events)} event)")
+print(f"  {len(auth_events)} auth events")
+checkpoint(f"Finished auth.txt ({len(auth_events)} events)")
 
 all_events = flow_events + auth_events
-print(f"\nToplam {len(all_events)} event, pipeline'a veriliyor...")
+print(f"\nPassing {len(all_events)} events to the pipeline...")
 
 known_hosts = sorted(
     {e.source_host for e in all_events}
     | {e.target_host for e in all_events if e.target_host}
 )
-print(f"  {len(known_hosts)} farkli host taniniyor")
+print(f"  Recognized {len(known_hosts)} distinct hosts")
 
 if START_NODE not in known_hosts:
-    raise SystemExit(f"HATA: {START_NODE}, bu pencerede hic event uretmemis.")
+    raise SystemExit(f"Error: {START_NODE} produced no events in this window.")
 
-print("\nPipelineOrchestrator calistiriliyor (bu adim biraz surebilir, Gorev Yoneticisi'ni izleyin)...")
+print("\nRunning PipelineOrchestrator (this may take a while; monitor Task Manager)...")
 orchestrator = PipelineOrchestrator(
     PipelineConfig(
         default_asset_criticality=0.5,
         default_technique_severity=0.5,
-        max_hops=2,  # gercek, yogun graf'ta 4 komb. patlamaya yol acti -- once 2'yi deneyelim
+        max_hops=2,  # Four hops caused combinatorial growth on the dense real graph; start with two.
     )
 )
 
@@ -83,19 +82,19 @@ report = orchestrator.run(
     baseline_window_end=WINDOW_END,
 )
 
-print("\n=== SONUC ===")
-print(f"Baslangic node: {report.target_node}")
-print(f"\nRisk skorlari ({len(report.risk_scores)} adet):")
-checkpoint(f"pipeline bitti ({len(report.risk_scores)} risk skoru)")
+print("\n=== RESULTS ===")
+print(f"Starting node: {report.target_node}")
+print(f"\nRisk scores ({len(report.risk_scores)}):")
+checkpoint(f"pipeline finished ({len(report.risk_scores)} risk scores)")
 
 for rs in report.risk_scores:
     print(
-        f"  hedef={rs.target_node:15s} teknik={rs.technique_id:12s} "
-        f"olasilik={rs.probability:.2f} skor={rs.score:5.1f} "
-        f"baseline_guven={rs.baseline_confidence}"
+        f"  target={rs.target_node:15s} technique={rs.technique_id:12s} "
+        f"probability={rs.probability:.2f} score={rs.score:5.1f} "
+        f"baseline_confidence={rs.baseline_confidence}"
     )
 
-print(f"\nOneriler ({len(report.recommendations)} adet):")
+print(f"\nRecommendations ({len(report.recommendations)}):")
 for rec in report.recommendations:
     print(f"  [{rec.mitigation_id}] {rec.action}")
 
@@ -103,23 +102,23 @@ reporter = JSONReporting()
 report_json = reporter.to_json(report)
 with open("scripts/lanl_data/lanl_real_report.json", "w") as f:
     f.write(report_json)
-print("\nRapor kaydedildi: scripts/lanl_data/lanl_real_report.json")
+print("\nReport saved: scripts/lanl_data/lanl_real_report.json")
 
-print("\nDashboard icin kucultulmus event seti hazirlaniyor...")
+print("\nPreparing a reduced event set for the dashboard...")
 
-# Sadece GERCEKTEN kesfedilen (rapor'da yer alan) host'lari ilgilendiren
-# event'leri filtrele -- ayni grafi/sonucu uretir ama tarayiciya
-# gonderilebilecek kuclukte olur.
+# Keep only events involving hosts actually discovered and included in the
+# report. This produces the same graph and result in a payload small enough
+# to send to the browser.
 relevant_hosts = {report.target_node} | {rs.target_node for rs in report.risk_scores}
-print(f"  {len(relevant_hosts)} host ilgili bulundu")
+print(f"  Found {len(relevant_hosts)} relevant hosts")
 
 dashboard_events = [
     e for e in all_events
     if e.source_host in relevant_hosts and (e.target_host is None or e.target_host in relevant_hosts)
 ]
-print(f"  {len(dashboard_events)} event kucultulmus sete dahil edildi (orijinal: {len(all_events)})")
+print(f"  Added {len(dashboard_events)} events to the reduced set (original: {len(all_events)})")
 
-# API'nin bekledigi JSON semasina cevir (app.js'teki buildDemoEvents ile ayni format)
+# Convert to the JSON schema expected by the API (same format as buildDemoEvents in app.js).
 events_json = [
     {
         "event_id": e.event_id,
@@ -148,4 +147,4 @@ dashboard_payload = {
 
 with open("src/sentinelpath/static/dashboard/lanl_demo_payload.json", "w") as f:
     json.dump(dashboard_payload, f)
-print("  Kaydedildi: src/sentinelpath/static/dashboard/lanl_demo_payload.json")
+print("  Saved: src/sentinelpath/static/dashboard/lanl_demo_payload.json")

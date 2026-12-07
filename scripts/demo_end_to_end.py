@@ -2,33 +2,30 @@
 scripts/demo_end_to_end.py
 =============================
 
-Faz 1-4'un BIRLIKTE calistigi, gercek girdi/ciktilarla uctan uca bir
-gosterim. Resmi bir faz degildir -- su ana kadar insa edilenlerin
-gercekten birbirine baglanabildigini kanitlamak icin yazilmistir.
+End-to-end demonstration of Phases 1–4 using real inputs and outputs. This is
+not an official phase; it verifies that the components built so far work together.
 
-Zincir:
-    PacketRecord (Scapy'nin uretecegi format, burada elle simule edildi)
-        -> packet_translation.translate_packets()      [Faz 2]
-    + elle olusturulmus AUTH NormalizedEvent'ler
-        -> RuleBasedFeatureExtractor.extract()            [Faz 3]
-        -> NetworkXGraphBuilder.build()                    [Faz 4]
+Chain:
+    PacketRecord (the format produced by Scapy, simulated manually here)
+        -> packet_translation.translate_packets()      [Phase 2]
+    + manually constructed AUTH NormalizedEvent values
+        -> RuleBasedFeatureExtractor.extract()            [Phase 3]
+        -> NetworkXGraphBuilder.build()                    [Phase 4]
 
-NOT 1: Scapy bu gelistirme ortaminda kurulu olmadigi icin PcapFileCollector
-degil, onun kullandigi ayni ceviri fonksiyonu (translate_packets)
-kullanildi -- ADR 0003'un tam olarak ongordugu senaryo: Scapy I/O
-katmani olmadan da domain mantigi calisiyor.
+NOTE 1: Scapy is not installed in this development environment, so the demo
+uses the same translation function (`translate_packets`) as PcapFileCollector
+without using PcapFileCollector itself. This is the scenario anticipated by
+ADR 0003: domain logic works without the Scapy I/O layer.
 
-NOT 2: AUTH kaynakli event'ler icin henuz bir Collector adaptoru
-yazilmadi (auth log parser, gelecekteki bir genisletme). Bu event'ler
-burada elle olusturuldu -- amac, coklu-kaynak (network + auth) event
-birlestirmenin pipeline'da nasil calisacagini simdiden gostermek.
+NOTE 2: A Collector adapter for AUTH events (an auth log parser) has not been
+written yet. These events are constructed manually to demonstrate how the
+pipeline combines events from multiple sources (network + auth).
 
-Senaryo: Kucuk bir ortamda bir saldirganin (10.0.0.50) once RDP ile
-bir veritabani sunucusuna (10.0.0.10), oradan da SMB ile bir dosya
-sunucusuna (10.0.0.20) sicradigi klasik T1021-tabanli lateral movement.
-Ayni ortamda, alice adli kullanicinin normal/gunduz calismasi (benign
-trafik) da var -- boylece "supheli" ve "normal" davranis ayni graf
-icinde yan yana gorulebiliyor.
+Scenario: In a small environment, an attacker (10.0.0.50) uses RDP to access
+a database server (10.0.0.10), then SMB to reach a file server (10.0.0.20), a
+classic T1021-based lateral-movement path. Normal daytime activity from user
+alice is also included so "suspicious" and "normal" behavior can be compared
+in the same graph.
 """
 
 from __future__ import annotations
@@ -62,7 +59,7 @@ from sentinelpath.recommendation.infrastructure.rule_based_recommender import (
 )
 from sentinelpath.reporting.infrastructure.json_reporting import JSONReporting
 
-# --- Senaryo sabitleri -------------------------------------------------
+# --- Scenario constants ------------------------------------------------
 
 ATTACKER = "10.0.0.50"
 DB_SERVER = "10.0.0.10"
@@ -72,16 +69,16 @@ ALICE_WORKSTATION = "10.0.0.40"
 
 ALL_HOSTS = [ATTACKER, DB_SERVER, FILE_SERVER, WEB_PROXY, ALICE_WORKSTATION]
 
-ATTACK_TIME = datetime(2026, 8, 5, 2, 15, tzinfo=timezone.utc)   # gece yarisi -- off-hours
-NORMAL_TIME = datetime(2026, 8, 5, 10, 0, tzinfo=timezone.utc)  # is saati
+ATTACK_TIME = datetime(2026, 8, 5, 2, 15, tzinfo=timezone.utc)   # Overnight — off-hours.
+NORMAL_TIME = datetime(2026, 8, 5, 10, 0, tzinfo=timezone.utc)  # Business hours.
 
 WINDOW_START = datetime(2026, 8, 5, 0, 0, tzinfo=timezone.utc)
 WINDOW_END = datetime(2026, 8, 6, 0, 0, tzinfo=timezone.utc)
 
-# Baseline icin daha genis bir "gecmis" penceresi (14 gun) taniyoruz --
-# ama demo verimiz sadece 1 gunu kapsiyor. Bu KASITLI: dusuk confidence
-# degerinin dogru sekilde ortaya cikmasini gostermek icin (bkz. Faz 5,
-# "az veriyle yuksek guven iddia etmemek" ilkesi).
+# Use a wider 14-day historical window for the baseline, although the demo
+# data covers only one day. This is intentional: it demonstrates low
+# confidence when data is sparse (see Phase 5's principle of not claiming high
+# confidence from little data).
 BASELINE_WINDOW_START = WINDOW_END - timedelta(days=14)
 BASELINE_WINDOW_END = WINDOW_END
 
@@ -91,26 +88,26 @@ def _minutes(base: datetime, delta_minutes: int) -> datetime:
 
 
 def build_network_events() -> list[NormalizedEvent]:
-    """Faz 2: PacketRecord'lari (Scapy'nin uretecegi format) simule edip
-    gercek translate_packets() fonksiyonundan gecirir."""
+    """Phase 2: Simulate PacketRecord values (the format Scapy would produce)
+    and pass them through the real translate_packets() function."""
 
     records = [
-        # Saldiri: ATTACKER -> DB_SERVER (RDP -> T1021.001)
+        # Attack: ATTACKER -> DB_SERVER (RDP -> T1021.001).
         PacketRecord(
             timestamp=ATTACK_TIME, src_ip=ATTACKER, dst_ip=DB_SERVER,
             dst_port=3389, protocol=TransportProtocol.TCP, payload_size=512,
         ),
-        # Saldiri devami: DB_SERVER -> FILE_SERVER (SMB -> T1021.002)
+        # Attack continuation: DB_SERVER -> FILE_SERVER (SMB -> T1021.002).
         PacketRecord(
             timestamp=_minutes(ATTACK_TIME, 5), src_ip=DB_SERVER, dst_ip=FILE_SERVER,
             dst_port=445, protocol=TransportProtocol.TCP, payload_size=2048,
         ),
-        # Benign: alice -> web-proxy (gunduz, bilinmeyen port)
+        # Benign: alice -> web-proxy (daytime, unknown port).
         PacketRecord(
             timestamp=NORMAL_TIME, src_ip=ALICE_WORKSTATION, dst_ip=WEB_PROXY,
             dst_port=8080, protocol=TransportProtocol.TCP, payload_size=256,
         ),
-        # Benign: alice -> db-server (gunduz, postgres -- taninmayan port)
+        # Benign: alice -> db-server (daytime, PostgreSQL on an unrecognized port).
         PacketRecord(
             timestamp=NORMAL_TIME, src_ip=ALICE_WORKSTATION, dst_ip=DB_SERVER,
             dst_port=5432, protocol=TransportProtocol.TCP, payload_size=128,
@@ -120,33 +117,33 @@ def build_network_events() -> list[NormalizedEvent]:
 
 
 def build_auth_events() -> list[NormalizedEvent]:
-    """Henuz bir Collector adaptoru olmadigi icin elle olusturulmus AUTH
-    event'leri -- NormalizedEvent semasinin coklu-kaynak destegini
-    gosterir (bkz. core/models.py EventSource.AUTH)."""
+    """Manually construct AUTH events because a Collector adapter is not
+    available yet. This demonstrates multi-source support in the
+    NormalizedEvent schema (see EventSource.AUTH in core/models.py)."""
 
     return [
-        # Saldirgan, RDP baglantisindan hemen sonra basariyla authenticate oluyor
+        # The attacker authenticates successfully just after the RDP connection.
         NormalizedEvent(
             event_id="auth-1", timestamp=_minutes(ATTACK_TIME, 1),
             source=EventSource.AUTH, source_host=ATTACKER, target_host=DB_SERVER,
             user="svc_admin", raw_action="auth_attempt", mitre_technique_id="T1078",
             metadata={"outcome": "success"},
         ),
-        # Saldirgan, file-server'a dogrudan erismeye calisiyor ama basarisiz oluyor
+        # The attacker attempts to access the file server directly but fails.
         NormalizedEvent(
             event_id="auth-2", timestamp=_minutes(ATTACK_TIME, 2),
             source=EventSource.AUTH, source_host=ATTACKER, target_host=FILE_SERVER,
             user="svc_admin", raw_action="auth_attempt", mitre_technique_id=None,
             metadata={"outcome": "failure"},
         ),
-        # Saldiri zinciri devam ediyor: db-server -> file-server basarili authenticate
+        # The attack continues: db-server -> file-server authenticates successfully.
         NormalizedEvent(
             event_id="auth-3", timestamp=_minutes(ATTACK_TIME, 6),
             source=EventSource.AUTH, source_host=DB_SERVER, target_host=FILE_SERVER,
             user="svc_admin", raw_action="auth_attempt", mitre_technique_id="T1078",
             metadata={"outcome": "success"},
         ),
-        # Benign: alice, is saatinde kendi ise db-server'a normal sekilde giriyor
+        # Benign: alice normally logs in to the db-server during business hours.
         NormalizedEvent(
             event_id="auth-4", timestamp=NORMAL_TIME,
             source=EventSource.AUTH, source_host=ALICE_WORKSTATION, target_host=DB_SERVER,
@@ -162,7 +159,7 @@ def main() -> None:
     all_events = network_events + auth_events
 
     print("=" * 70)
-    print("FAZ 2 CIKTISI -- NormalizedEvent listesi")
+    print("PHASE 2 OUTPUT — NormalizedEvent list")
     print("=" * 70)
     for e in all_events:
         print(
@@ -173,7 +170,7 @@ def main() -> None:
 
     print()
     print("=" * 70)
-    print("FAZ 3 CIKTISI -- HostFeatureVector (her host icin)")
+    print("PHASE 3 OUTPUT — HostFeatureVector (per host)")
     print("=" * 70)
     extractor = RuleBasedFeatureExtractor(business_hours_start=8, business_hours_end=18)
     feature_vectors = [
@@ -190,13 +187,13 @@ def main() -> None:
 
     print()
     print("=" * 70)
-    print("FAZ 4 CIKTISI -- AttackGraphSnapshot")
+    print("PHASE 4 OUTPUT — AttackGraphSnapshot")
     print("=" * 70)
     builder = NetworkXGraphBuilder()
     snapshot = builder.build(events=all_events, feature_vectors=feature_vectors)
 
-    print(f"  Node sayisi: {len(snapshot.nodes)} -> {snapshot.nodes}")
-    print(f"  Edge sayisi: {len(snapshot.edges)}")
+    print(f"  Node count: {len(snapshot.nodes)} -> {snapshot.nodes}")
+    print(f"  Edge count: {len(snapshot.edges)}")
     for edge in snapshot.edges:
         print(
             f"    {edge.source_node:12s} --[{edge.relation.value}]--> "
@@ -205,7 +202,7 @@ def main() -> None:
 
     print()
     print("=" * 70)
-    print("FAZ 5 CIKTISI -- BaselineProfile (14 gunluk pencere istendi)")
+    print("PHASE 5 OUTPUT — BaselineProfile (14-day window requested)")
     print("=" * 70)
     baseline = InMemoryBaselineBehavior(
         hour_frequency_threshold=0.15, peer_day_fraction_threshold=0.2
@@ -220,11 +217,11 @@ def main() -> None:
 
     print()
     print("=" * 70)
-    print("FAZ 6 CIKTISI -- Attack Path Prediction (ATTACKER'in sonraki adimi)")
+    print("PHASE 6 OUTPUT — Attack Path Prediction (next step for ATTACKER)")
     print("=" * 70)
     engine = NetworkXAttackPathEngine()
     candidate_paths = engine.find_candidate_paths(snapshot, start_node=ATTACKER, max_hops=3)
-    print(f"  {len(candidate_paths)} aday yol bulundu (start_node={ATTACKER}):")
+    print(f"  Found {len(candidate_paths)} candidate paths (start_node={ATTACKER}):")
     for c in candidate_paths:
         print(f"    {' -> '.join(c.path_nodes)}  [{c.structural_reason}]")
 
@@ -232,21 +229,21 @@ def main() -> None:
     prediction = predictor.predict(candidate_paths)
     print()
     print(f"  Model: {prediction.model_name}")
-    print(f"  Tahminler ({ATTACKER} icin, azalan olasilikla):")
+    print(f"  Predictions for {ATTACKER} (descending probability):")
     for tp in prediction.predictions:
         path_str = " -> ".join(tp.contributing_path.path_nodes)
         print(
             f"    %{tp.probability*100:5.1f}  {tp.technique_id:12s} {tp.technique_name:45s} "
-            f"yol: {path_str}"
+            f"path: {path_str}"
         )
 
     print()
     print("=" * 70)
-    print("FAZ 7 CIKTISI -- Risk Scoring")
+    print("PHASE 7 OUTPUT — Risk Scoring")
     print("=" * 70)
-    # Ornek kurum varlik envanteri: DB_SERVER ve FILE_SERVER kritik
-    # (muhasebe/musteri verisi), WEB_PROXY ve ALICE_WORKSTATION daha
-    # dusuk kritiklikte.
+    # Example organization asset inventory: DB_SERVER and FILE_SERVER are
+    # critical (accounting/customer data); WEB_PROXY and ALICE_WORKSTATION
+    # have lower criticality.
     asset_criticality_map = {
         DB_SERVER: 0.9,
         FILE_SERVER: 0.95,
@@ -263,18 +260,18 @@ def main() -> None:
     for rs in risk_scores:
         confidence_str = f"{rs.baseline_confidence:.2f}" if rs.baseline_confidence is not None else "N/A"
         print(
-            f"  skor={rs.score:5.1f}  {rs.target_node:12s} {rs.technique_id:12s} "
-            f"(olasilik={rs.probability:.2f} x kritiklik={rs.asset_criticality:.2f} x "
-            f"siddet={rs.technique_severity:.2f})  baseline_confidence={confidence_str}"
+            f"  score={rs.score:5.1f}  {rs.target_node:12s} {rs.technique_id:12s} "
+            f"(probability={rs.probability:.2f} x criticality={rs.asset_criticality:.2f} x "
+            f"severity={rs.technique_severity:.2f})  baseline_confidence={confidence_str}"
         )
 
     print()
     print("=" * 70)
-    print("FAZ 8 CIKTISI -- Reporting (Recommendation Engine + JSON/Navigator)")
+    print("PHASE 8 OUTPUT — Reporting (Recommendation Engine + JSON/Navigator)")
     print("=" * 70)
     recommender = RuleBasedRecommendationEngine()
     recommendations = recommender.recommend(risk_scores)
-    print("  Oneriler:")
+    print("  Recommendations:")
     for rec in recommendations:
         print(f"    {rec.technique_id:12s} [{rec.mitigation_id}] {rec.action}")
 
@@ -291,24 +288,24 @@ def main() -> None:
     navigator_layer = reporter.to_attack_navigator_layer(report)
 
     print()
-    print(f"  JSON rapor uzunlugu: {len(json_output)} karakter")
-    print(f"  ATT&CK Navigator layer'i {len(navigator_layer['techniques'])} teknik iceriyor:")
+    print(f"  JSON report length: {len(json_output)} characters")
+    print(f"  ATT&CK Navigator layer contains {len(navigator_layer['techniques'])} techniques:")
     for t in navigator_layer["techniques"]:
         print(f"    {t['techniqueID']}  skor={t['score']}  {t['comment']}")
 
     print()
     print("=" * 70)
     print(
-        "OZET: MVP PIPELINE TAMAMLANDI --\n"
+        "SUMMARY: MVP PIPELINE COMPLETE —\n"
         ".pcap -> NormalizedEvent -> HostFeatureVector -> AttackGraphSnapshot\n"
         "-> BaselineProfile -> CandidatePath -> PredictionResult -> RiskScore\n"
         "-> Recommendation -> SentinelPathReport (JSON + ATT&CK Navigator).\n\n"
-        "Uretilen Navigator layer'i https://mitre-attack.github.io/attack-navigator/\n"
-        "adresine 'Open Existing Layer -> Upload from local' ile yuklenip\n"
-        "gorsellestirilebilir.\n\n"
-        "Bu, sistem promptunda tanimlanan 10 fazlik yol haritasinin ilk 8\n"
-        "fazini tamamliyor (Faz 9-10, Dashboard/Deployment, gelecek plani\n"
-        "kapsaminda kaldi -- bkz. README)."
+        "The generated Navigator layer can be uploaded and viewed at\n"
+        "https://mitre-attack.github.io/attack-navigator/ using 'Open Existing\n"
+        "Layer -> Upload from local'.\n\n"
+        "This completes the first eight phases of the 10-phase roadmap\n"
+        "(Phases 9–10, Dashboard/Deployment, are covered in the future roadmap;\n"
+        "see README)."
     )
 
 

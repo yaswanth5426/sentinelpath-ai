@@ -1,87 +1,50 @@
-# ADR 0008: CandidatePath'e hop_relations ve hop_weights alanlari eklenmesi
+# ADR 0008: Add Structured Per-Hop Data to CandidatePath
 
-**Durum:** Kabul edildi
-**Tarih:** Faz 6
-**Baglam:** `core/models.py` CandidatePath (Faz 1'de tanimlanmisti)
+**Status:** Accepted
+**Date:** Phase 6
+**Context:** `CandidatePath` in `core/models.py`
 
-## Karar
+## Decision
 
-```python
-@dataclass(frozen=True)
-class CandidatePath:
-    path_nodes: tuple[str, ...]
-    plausible_techniques: tuple[str, ...]
-    structural_reason: str
-    hop_relations: tuple[RelationType, ...] = field(default_factory=tuple)  # YENI
-    hop_weights: tuple[float, ...] = field(default_factory=tuple)            # YENI
-```
+Add `hop_relations`, `hop_weights`, and `hop_technique_ids` to `CandidatePath`.
+For a path of N nodes, each collection contains one item for each of its N−1
+hops. `hop_technique_ids` preserves the technique IDs observed on each hop.
 
-Bir N-node'luk yol icin bu iki tuple N-1 uzunlugundadir -- her hop
-(node[i] -> node[i+1]) icin bir deger.
+## Rationale
 
-## Guncelleme (implementasyon sirasinda, ayni ADR icinde)
+The Attack Path Engine remains deterministic and the Prediction Model only
+ranks supplied candidates (ADR 0002). A free-form `structural_reason` string
+is not reliable numeric input for prediction. Weighted Markov scoring needs
+structured edge relations and weights. The model also needs the technique IDs
+on the final hop to describe the next step; a path-wide union could incorrectly
+present an earlier hop's technique as the prediction.
 
-Implementasyon sirasinda UCUNCU bir alana ihtiyac oldugu ortaya cikti:
-`hop_technique_ids: tuple[tuple[str, ...], ...]` -- her hop icin ayri
-ayri gozlemlenen teknik ID kumesi. Gerekce: `plausible_techniques`
-TUM hop'lardaki tekniklerin BIRLESIMIDIR (path-genelinde "hangi
-teknikler bu yolda gorulmus" sorusuna cevap verir), ama Prediction
-Model'in (ADR 0009) "SONRAKI adim hangi teknikle olur" sorusunu
-cevaplayabilmesi icin SADECE SON HOP'un tekniklerine ihtiyaci var.
-Bu ayrim olmadan, coklu-hop'lu bir yolda ILK hop'un teknigi yanlislikla
-"sonraki adim tahmini" olarak sunulabilirdi.
+Passing structured hop data in `CandidatePath` keeps the Prediction Model
+limited to the candidate paths it receives. Passing the entire graph to
+`predict()` would weaken that boundary and allow the model to derive new paths.
 
-```python
-@dataclass(frozen=True)
-class CandidatePath:
-    path_nodes: tuple[str, ...]
-    plausible_techniques: tuple[str, ...]
-    structural_reason: str
-    hop_relations: tuple[RelationType, ...] = field(default_factory=tuple)
-    hop_weights: tuple[float, ...] = field(default_factory=tuple)
-    hop_technique_ids: tuple[tuple[str, ...], ...] = field(default_factory=tuple)  # YENI
-```
+## Consequences
 
-## Gerekce
+Predictions can use edge evidence while the candidate-path boundary remains
+enforced in code. The Attack Path Engine must populate these fields, and the
+Prediction Model must consume them. Defaults preserve compatibility where
+older candidate construction omits the added data.
 
-ADR 0002'de Attack Path Engine (deterministik) ile Prediction Model
-(olasiliksal) BILINCLI olarak ayrildi: Prediction Model, Attack Path
-Engine'in urettigi adaylari SIRALAR ama YENI bir yol UYDURAMAZ.
+## Additional Implementation Detail
 
-Ancak "siralamak" icin bile SAYISAL veriye ihtiyac var. Faz 1'deki
-`CandidatePath.structural_reason: str` yalnizca insan-okunur bir metin
-("network_reachable" gibi) -- Prediction Model bunun uzerinde GUVENILIR
-sekilde hesap YAPAMAZ (string parse etmek kirilgan olurdu, ADR 0003'teki
-"framework/format ayrimi" prensibiyle de celisirdi).
+The initial Phase 6 change added `hop_relations` and `hop_weights`, each with
+N-1 entries for an N-node path. During implementation,
+`hop_technique_ids: tuple[tuple[str, ...], ...]` was added as a third field.
+`plausible_techniques` is the union across the path, but next-step prediction
+must use only the final hop's techniques. Otherwise a technique from an
+already-traversed first hop could be reported incorrectly as the next step.
 
-Prediction Model'in agirlikli Markov hesaplamasi (bkz. ADR 0009) icin
-her hop'un GERCEK edge agirligina (weight) ve iliski tipine (relation)
-YAPILANDIRILMIS erisimi olmasi gerekiyor.
+Passing `AttackGraphSnapshot` to `predict()` was considered and rejected: it
+would give the model the full graph and blur the ADR 0002 boundary, allowing
+it in principle to discover paths outside `candidate_paths`. Enriching each
+candidate gives the model only the structured hop information it needs.
 
-## Neden GraphSnapshot'i tekrar predict()'e vermek yerine bu yol secildi?
-
-Alternatif: `PredictionModelPort.predict()` imzasina `graph:
-AttackGraphSnapshot` parametresi de eklemek, Prediction Model kendi
-edge'leri kendi arasin.
-
-Bunu REDDETTIM: Bu, Prediction Model'e TUM grafa erisim verir --
-ADR 0002'nin "Prediction Model sadece verilen adaylari degerlendirir"
-sinirini bulaniklastirir (teorik olarak grafi kullanip candidate_paths
-disinda yeni bir yol "kesfedebilir", ki bu tam olarak onlemeye
-calistigimiz seydir). CandidatePath'i zenginlestirmek, bu sinirin KOD
-SEVIYESINDE korunmasini saglar -- Prediction Model'e SADECE ihtiyaci
-olan veri (bu path'in hop'lari) verilir, grafin tamamina degil.
-
-## Sonuclar
-
-- **Olumlu:** Prediction Model, `candidate_paths` disinda hicbir ek
-  veri kaynagina ihtiyac duymadan olasilik hesaplayabiliyor. ADR
-  0002'nin sinir kontrolu kod seviyesinde korunuyor.
-- **Olumsuz:** Attack Path Engine, coklu paralel edge (MultiDiGraph)
-  arasindan HANGI birini "baskin" (dominant) sayacagina karar vermek
-  zorunda (bkz. RELATION_PRIORITY siralamasi, networkx_engine.py) --
-  bu, Faz 4'teki "her iliski tipini ayri edge olarak tut" kararindan
-  (ADR icermeyen ama Faz 4 modul docstring'inde gerekcelendirilen karar)
-  bir adim geri gibi gorunebilir, ama kayip degil: hala TUM iliski
-  tipleri `snapshot.edges` uzerinden erisilebilir durumda, sadece
-  CandidatePath'in kendisi TEK bir "en saldiri-iliskili" secimi tasiyor.
+The engine must choose a dominant edge when parallel MultiDiGraph edges exist.
+`RELATION_PRIORITY` selects one relation for the candidate hop. This does not
+discard the other edge types from `snapshot.edges`; all remain accessible in
+the snapshot, while each candidate records one dominant relation.

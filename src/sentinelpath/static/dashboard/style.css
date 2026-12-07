@@ -134,7 +134,7 @@ th {
   font-size: 13px;
 }
 
-/* ================= Görsel iyileştirmeler ================= */
+/* ================= Visual refinements ================= */
 
 body {
   background: radial-gradient(circle at top left, #1a1d2e 0%, #0d0f16 60%);
@@ -281,7 +281,7 @@ header .tagline {
   margin-top: 0.3rem;
 }
 
-/* ================= Arka plan deseni (tema: graf/ağ) ================= */
+/* ================= Background pattern (graph/network theme) ================= */
 
 .bg-pattern {
   position: fixed;
@@ -296,7 +296,7 @@ header .tagline {
   background-size: 60px 60px, 60px 60px, 60px 60px;
 }
 
-/* ================= "Nasıl çalışır" bölümü ================= */
+/* ================= "How it works" section ================= */
 
 .intro-panel {
   text-align: center;
@@ -362,7 +362,7 @@ header .tagline {
   .step { max-width: 100%; }
 }
 
-/* ================= Sonuçların belirme geçişi (saf CSS) ================= */
+/* ================= Results reveal transition (pure CSS) ================= */
 
 #results:not([hidden]) {
   animation: reveal 0.5s ease-out;
@@ -386,7 +386,7 @@ header .tagline {
   to { opacity: 1; transform: translateX(0); }
 }
 
-/* ================= Durum metni renklendirmesi ================= */
+/* ================= Status text colors ================= */
 
 #status-text.status-loading {
   color: #4fa3ff;
@@ -408,7 +408,7 @@ header .tagline {
   50% { opacity: 0.5; }
 }
 
-/* ================= Teknik ID'ler icin monospace ================= */
+/* ================= Monospace for technique IDs ================= */
 
 .technique-id {
   font-family: "Consolas", "Monaco", monospace;
@@ -416,7 +416,7 @@ header .tagline {
   color: #7fc8ff;
 }
 
-/* ================= Klavye erisilebilirligi ================= */
+/* ================= Keyboard accessibility ================= */
 
 button:focus-visible {
   outline: 2px solid #4fa3ff;

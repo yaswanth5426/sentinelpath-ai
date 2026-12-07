@@ -38,12 +38,12 @@ def test_unknown_technique_gets_fallback_recommendation() -> None:
 
     assert len(recs) == 1
     assert recs[0].mitigation_id is None
-    assert "manuel inceleme" in recs[0].action
+    assert "Review" in recs[0].action
 
 
 def test_duplicate_technique_across_multiple_targets_yields_single_recommendation() -> None:
-    """Ayni teknik farkli hedef node'lar icin birden fazla RiskScore'da
-    gorunse bile, TEKIL bir oneri uretilmelidir."""
+    """The same technique can appear in multiple RiskScores for different targets.
+    Produce a separate recommendation for each target."""
 
     engine = RuleBasedRecommendationEngine()
     recs = engine.recommend(
@@ -76,8 +76,8 @@ def test_empty_risk_scores_yields_empty_recommendations() -> None:
 
 
 def test_all_t1021_subtechniques_have_mappings() -> None:
-    """Faz 2'den beri tanidigimiz tum T1021 alt-tekniklerinin bir
-    mitigasyon haritalamasi olmali (bilgi kaybi olmasin)."""
+    """All T1021 sub-techniques supported since phase 2 should have a
+    mitigation mapping so no information is lost."""
 
     engine = RuleBasedRecommendationEngine()
     subtechniques = [

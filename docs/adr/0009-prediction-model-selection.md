@@ -1,60 +1,50 @@
-# ADR 0009: MVP Prediction Model secimi -- Agirlikli Markov gecis modeli
+# ADR 0009: Select a Prediction Model for the MVP
 
-**Durum:** Kabul edildi
-**Tarih:** Faz 6
-**Baglam:** `prediction/domain/ports.py` (Faz 1), model karsilastirmasi (bkz. sistem prompt "YAPAY ZEKA" bolumu)
+**Status:** Accepted
+**Context:** Prediction Model implementation and lack of representative labeled training data
 
-## Karar
+## Decision
 
-MVP Prediction Model implementasyonu olarak, gozlemlenen graf edge
-agirliklarini (GraphEdge.weight, ADR 0007 sonrasi + mitre_technique_ids)
-ve iliski-tipi onceliklerini kullanan, EGITIM VERISI GEREKTIRMEYEN bir
-agirlikli Markov gecis modeli (`WeightedMarkovPredictionModel`) secildi.
-Isolation Forest, Random Forest, XGBoost, GNN, Temporal GNN, LSTM ve
-Transformer DEGERLENDIRILDI ve MVP icin REDDEDILDI.
+Use a weighted Markov transition model for the MVP. Do not train Random
+Forest, XGBoost, GNN, temporal GNN, LSTM, Transformer, or Isolation Forest
+models at this stage.
 
-## Gerekce (karsilastirma tablosu icin bkz. Faz 6 sohbet gecmisi / README)
+## Rationale
 
-Tum reddedilen alternatiflerin ORTAK sorunu: hepsi (Isolation Forest
-haric, ki o da amac uyusmazligi nedeniyle elendi) ETIKETLI GECMIS
-SALDIRI VERISI gerektirir -- "bu kismi zincirden sonra GERCEKTEN hangi
-teknik kullanildi" turunden dogrulanmis ornekler. Bu proje YENI
-kuruldugu icin boyle bir veri seti YOK.
+The project does not yet have enough representative labeled data or an
+evaluation framework to train and validate supervised or representation-learning
+models responsibly. Isolation Forest detects anomalies but does not directly
+model ordered attack-path transitions. A weighted Markov model estimates
+probabilities from observed graph edges, requires no training data, and fits the
+current problem.
 
-Agirlikli Markov modeli bu sorunu asar cunku: GraphEdge.weight zaten
-AMPIRIK BIR GOZLEM SIKLIGI TAHMINIDIR (Faz 4'te, her (source, target,
-relation) uclusunun kac kez gozlemlendigini sayarak olusturduk). Bunu
-bir olasilik tahmini olarak kullanmak, istatistikte standart bir
-yontemdir (frequency-based Markov chain) ve HICBIR ek etiketli veri
-gerektirmez.
+## Future Reassessment
 
-## Neden bu bir "kolay yol" degil, savunulabilir bir muhendislik karari
+When labeled feedback and a sound evaluation framework become available, a SOC
+deployment can compare trained models against the current baseline. Any model
+change must retain the separation between deterministic path discovery and
+probabilistic ranking (ADR 0002).
 
-- **Acikanabilirlik:** Her tahminin dayanagi tek cumlede ozetlenebilir:
-  "bu yol X kez gozlemlendi, iliski tipi Y, bu yuzden Z olasilikla
-  tahmin edildi." ADR 0002'nin acikanabilirlik hedefiyle birebir uyumlu.
-- **Hesaplama maliyeti:** O(aday sayisi) -- ihmal edilebilir. GPU,
-  egitim suresi, hyperparameter tuning YOK.
-- **Soguk baslangic (cold start) standardi:** Oneri sistemleri
-  literaturunde de (collaborative filtering, vb.) yeni sistemlerde
-  "yeterli veri birikene kadar frekans-tabanli bir baseline kullan,
-  sonra ML modeline gec" standart bir kaliptir. Bu proje de ayni
-  kaliba uyuyor.
+## Additional Rationale and Reassessment Criteria
 
-## Ne zaman yeniden degerlendirilir (Faz 1 vizyonundaki "gelecek plani" ile tutarli)
+The alternatives considered and rejected for the MVP were Isolation Forest,
+Random Forest, XGBoost, GNN, Temporal GNN, LSTM, and Transformer. With the
+exception of Isolation Forest, which was rejected because anomaly detection
+does not answer the ordered-transition question, these approaches need labeled
+historical examples showing which technique actually followed a partial chain.
+The new project has no such dataset. Graph edge counts already provide an
+empirical frequency estimate, so a frequency-based Markov model is a standard,
+interpretable choice without additional labels.
 
-1. **Etiketli geri bildirim biriktiginde:** Faz 7+ sonrasi bir SOC
-   analisti arayuzu ("bu tahmin dogruydu/yanlisti" butonu) eklenip
-   yeterli ornek (onerilen: en az birkac yuz dogrulanmis ornek)
-   toplandiginda, Random Forest/XGBoost GERCEKCI bir yukseltme olur.
-2. **Graf olcegi buyudugunde:** Yuzlerce/binlerce node'a ulasildiginda,
-   GNN'in node-embedding gucu anlamli hale gelebilir.
-3. **Zaman serisi onemi arttiginda:** Saldiri paternlerinin zamana gore
-   nasil evrildigi (orn. "bu teknik son 6 ayda daha sik kullaniliyor")
-   onemli hale gelirse, Temporal GNN degerlendirilebilir.
+This is not merely a shortcut. Each prediction can be explained in terms of
+observed path frequency and relation type; computation is O(number of
+candidates), with no GPU, training time, or hyperparameter tuning. It also
+matches the common cold-start practice of using a frequency baseline until
+enough data accumulates.
 
-Bu ADR, bu tetikleyicilerden biri gerceklestiginde GUNCELLENMELI, model
-degisikligi ayri bir ADR olarak kayit altina alinmalidir -- port
-sozlesmesi (`PredictionModelPort`) sayesinde bu degisiklik
-`WeightedMarkovPredictionModel`'i baska bir adapterle DEGISTIRMEK
-kadar basit olacaktir, use-case katmani etkilenmeyecektir.
+Reassess when a SOC feedback interface has collected at least several hundred
+validated examples, when graph scale reaches hundreds or thousands of nodes
+and graph embeddings may help, or when temporal changes (such as techniques
+becoming more frequent over six months) become important. Record any model
+replacement in a new ADR. `PredictionModelPort` makes swapping the adapter
+possible without changing the use-case layer.

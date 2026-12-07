@@ -1,12 +1,12 @@
 import json
 import pickle
 
-print("Onbellekten event'ler yukleniyor...")
+print("Loading events from cache...")
 with open("scripts/lanl_data/lanl_events_cache.pkl", "rb") as f:
     all_events = pickle.load(f)
-print(f"  {len(all_events)} event yuklendi")
+print(f"  Loaded {len(all_events)} events")
 
-print("\nMevcut rapordan (lanl_real_report.json) ilgili host'lar okunuyor...")
+print("\nReading relevant hosts from the existing report (lanl_real_report.json)...")
 with open("scripts/lanl_data/lanl_real_report.json") as f:
     report_data = json.load(f)
 
@@ -18,7 +18,7 @@ dashboard_events = [
     e for e in all_events
     if e.source_host in relevant_hosts and (e.target_host is None or e.target_host in relevant_hosts)
 ]
-print(f"  {len(dashboard_events)} event kucultulmus sete dahil edildi")
+print(f"  {len(dashboard_events)} events included in the reduced set")
 
 events_json = [
     {
@@ -49,4 +49,4 @@ dashboard_payload = {
 
 with open("src/sentinelpath/static/dashboard/lanl_demo_payload.json", "w") as f:
     json.dump(dashboard_payload, f)
-print("Kaydedildi: src/sentinelpath/static/dashboard/lanl_demo_payload.json")
+print("Saved: src/sentinelpath/static/dashboard/lanl_demo_payload.json")

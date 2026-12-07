@@ -2,15 +2,14 @@
 attack_path_engine.infrastructure.networkx_engine
 =====================================================
 
-AttackPathEnginePort'un NetworkX implementasyonu. DETERMINISTIK --
-hicbir olasilik hesaplamaz (bkz. ADR 0002, domain/ports.py uyarisi).
+NetworkX implementation of AttackPathEnginePort. Deterministic; it does
+not calculate probabilities (see ADR 0002 and the note in domain/ports.py).
 
-RELATION_PRIORITY: MultiDiGraph'ta ayni (source, target) cifti arasinda
-BIRDEN FAZLA paralel edge olabilir (Faz 4, farkli iliski tipleri icin).
-Bir CandidatePath'in her hop'u icin TEK bir "baskin" edge secmemiz
-gerekiyor (bkz. ADR 0008) -- bu siralama, hangisinin secilecegini
-belirler: saldiri-iliskili olan (lateral movement) her zaman genel
-baglantidan (network_reachable) ONCE gelir.
+A MultiDiGraph can contain multiple parallel edges between the same
+(source, target) pair (phase 4, for different relation types). We must
+choose one dominant edge for each hop in a CandidatePath (see ADR 0008).
+This priority order selects which one: attack-related lateral movement
+always takes precedence over a general network_reachable relation.
 """
 
 from __future__ import annotations
@@ -29,15 +28,15 @@ RELATION_PRIORITY: dict[RelationType, int] = {
     RelationType.NETWORK_REACHABLE: 0,
 }
 
-# nx.all_simple_paths donen generator'i sinirlamiyor -- yogun graph'larda
-# hop cutoff'a ragmen yol sayisi katlanarak artabilir (algoritmik-karmasiklik
-# DoS vektoru). Bu butce, ne kadar yol enumere/isle edilecegini sinirlar.
+# The generator returned by nx.all_simple_paths is unbounded. In dense
+# graphs, path counts can grow exponentially despite the hop cutoff (an
+# algorithmic-complexity DoS vector). This budget limits enumeration.
 MAX_ENUMERATED_PATHS = 10_000
 
 
 def _dominant_edge_data(graph: nx.MultiDiGraph, source: str, target: str) -> dict:
-    """source->target arasindaki (varsa birden fazla) paralel edge'den
-    RELATION_PRIORITY'ye gore en 'saldiri-iliskili' olanini secer."""
+    """Select the most attack-related parallel edge between source and
+    target, according to RELATION_PRIORITY."""
 
     parallel_edges = graph.get_edge_data(source, target)
     best_key = max(
@@ -47,9 +46,9 @@ def _dominant_edge_data(graph: nx.MultiDiGraph, source: str, target: str) -> dic
 
 
 class NetworkXAttackPathEngine:
-    """AttackPathEnginePort'u NetworkX ile karsilayan adapter.
-    `domain.ports.AttackPathEnginePort`'tan miras ALMAZ (Protocol,
-    yapisal tiplemedir).
+    """Adapter implementing AttackPathEnginePort with NetworkX. It
+    does not inherit from `domain.ports.AttackPathEnginePort` because
+    Protocol uses structural typing.
     """
 
     def find_candidate_paths(
@@ -59,19 +58,18 @@ class NetworkXAttackPathEngine:
         if start_node not in multi_graph:
             return []
 
-        # Yol SAYIMI icin (hangi node siralarinin mumkun oldugu), paralel
-        # edge'leri onemsemeyen basit bir DiGraph yeterli -- bir "yol"un
-        # kimligi node sirasidir, hangi iliski tipiyle degil. Her hop'un
-        # DETAYINI (agirlik, teknik) asagida _dominant_edge_data ile
-        # orijinal MultiDiGraph'tan ayrica cekiyoruz.
+        # A simple DiGraph is enough to count paths (possible node
+        # sequences); parallel edges do not matter. A path is identified by
+        # its node sequence, not its relation types. Retrieve each hop's
+        # details (weight, technique) separately from the original
+        # MultiDiGraph with _dominant_edge_data below.
         simple_graph = nx.DiGraph(multi_graph)
 
-        # NOT: nx.all_simple_paths bu surumde `target` parametresini
-        # ZORUNLU kiliyor (eski surumlerde omitting = "tum ulasilabilir
-        # node'lar" anlamina gelirdi). Ayni davranisi elde etmek icin
-        # start_node disindaki TUM node'lari hedef olarak veriyoruz --
-        # boylece "start_node'dan max_hops icinde ulasilabilecek HER
-        # yol" bulunmus olur.
+        # Note: this version of nx.all_simple_paths requires `target`
+        # (older versions treated an omitted target as "all reachable
+        # nodes"). To preserve that behavior, pass every node except
+        # start_node as a target, finding every path reachable within
+        # max_hops.
         candidates: list[CandidatePath] = []
         possible_targets = set(simple_graph.nodes) - {start_node}
         if not possible_targets:
@@ -82,7 +80,7 @@ class NetworkXAttackPathEngine:
         )
         for path in islice(all_paths, MAX_ENUMERATED_PATHS):
             if len(path) < 2:
-                continue  # trivial: hic hop yok
+                continue  # Trivial path with no hops
 
             hop_relations: list[RelationType] = []
             hop_weights: list[float] = []

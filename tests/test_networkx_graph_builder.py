@@ -1,10 +1,8 @@
-"""
-tests.test_networkx_graph_builder
+"""tests.test_networkx_graph_builder
 ====================================
 
-Bu testler networkx'in bu ortamda GERCEKTEN kurulu olmasi sayesinde
-(Faz 2/3'ten farkli olarak) canli calistirilabiliyor -- manuel dogrulama
-yerine gercek modul davranisi test ediliyor.
+These tests exercise actual module behavior because NetworkX is installed
+in this environment (unlike phases 2/3, where validation was manual).
 """
 
 from __future__ import annotations
@@ -52,11 +50,9 @@ def _feature_vector(host_id: str) -> HostFeatureVector:
 
 
 def test_isolated_host_appears_as_node_without_edges() -> None:
-    """Hic disa baglantisi olmayan bir host bile graf'ta node olarak
-    durmali -- Attack Path Engine'in 'bu host'a ulasilabilir mi'
-    sorusunu sorabilmesi icin (bkz. ADR 0005 gerekcesi).
-    """
-
+    """A host with no outgoing connections must still be a graph node,
+    so the Attack Path Engine can ask whether the host is reachable
+    (see the rationale in ADR 0005)."""
     builder = NetworkXGraphBuilder()
     snapshot = builder.build(events=[], feature_vectors=[_feature_vector("host-isolated")])
 
@@ -97,9 +93,8 @@ def test_t1021_technique_creates_lateral_movement_edge() -> None:
 
 
 def test_edge_carries_specific_mitre_technique_ids() -> None:
-    """Faz 6 / ADR 0007: relation kaba bir kategoridir, ama edge ayrica
-    SPESIFIK teknik ID'lerini de tasimalidir (Attack Path Engine bunu
-    kullanacak)."""
+    """Phase 6 / ADR 0007: a relation is a broad category, but the edge must
+also carry specific technique IDs for the Attack Path Engine."""
 
     builder = NetworkXGraphBuilder()
     event = _event(mitre_technique_id="T1021.001")
@@ -110,9 +105,9 @@ def test_edge_carries_specific_mitre_technique_ids() -> None:
 
 
 def test_edge_accumulates_multiple_distinct_techniques() -> None:
-    """Ayni host cifti arasinda FARKLI zamanlarda farkli teknikler
-    gozlemlenmisse (orn. bir gun RDP, baska gun baska bir T1021
-    alt-teknigi), edge'in mitre_technique_ids'i HEPSINI icermelidir."""
+    """If different techniques are observed between the same host pair at
+different times (e.g. RDP one day and another T1021 sub-technique another
+day), mitre_technique_ids must contain them all."""
 
     builder = NetworkXGraphBuilder()
     events = [
@@ -122,7 +117,7 @@ def test_edge_accumulates_multiple_distinct_techniques() -> None:
 
     snapshot = builder.build(events=events, feature_vectors=[])
 
-    assert len(snapshot.edges) == 1  # ayni relation kategorisi -> tek edge
+    assert len(snapshot.edges) == 1  # Same relation category produces one edge
     assert snapshot.edges[0].mitre_technique_ids == ("T1021.001", "T1021.002")
     assert snapshot.edges[0].weight == 2.0
 
@@ -151,16 +146,15 @@ def test_repeated_identical_events_increase_edge_weight_not_edge_count() -> None
 
     snapshot = builder.build(events=events, feature_vectors=[])
 
-    assert len(snapshot.edges) == 1  # tek edge
-    assert snapshot.edges[0].weight == 5.0  # ama weight 5 gozlemi yansitiyor
+    assert len(snapshot.edges) == 1  # One edge
+    assert snapshot.edges[0].weight == 5.0  # Weight reflects five observations
 
 
 def test_same_host_pair_can_have_multiple_relation_types_in_parallel() -> None:
-    """MultiDiGraph seciminin somut kaniti: ayni host cifti arasinda
-    HEM authenticates_to HEM network_reachable edge'i AYNI ANDA var
-    olabilmeli (bkz. modul docstring'i, DiGraph yerine MultiDiGraph
-    secme gerekcesi).
-    """
+    """Demonstrate the MultiDiGraph choice: the same host pair can have both
+an authenticates_to and a network_reachable edge at once. See the module
+docstring for why MultiDiGraph is used instead of DiGraph."""
+
 
     builder = NetworkXGraphBuilder()
     events = [
@@ -196,8 +190,8 @@ def test_self_loop_events_are_ignored() -> None:
 
 
 def test_hosts_seen_only_in_events_are_still_added_as_nodes() -> None:
-    """feature_vectors bos olsa bile, event'lerde gorulen host'lar
-    graf'a node olarak eklenmeli (defensive completeness)."""
+    """Hosts seen in events must be added to the graph even when feature_vectors
+is empty (defensive completeness)."""
 
     builder = NetworkXGraphBuilder()
     event = _event(source_host="host-x", target_host="host-y")
@@ -221,9 +215,8 @@ def test_merge_static_topology_adds_new_edge() -> None:
 
 
 def test_merge_static_topology_is_idempotent() -> None:
-    """Ayni statik topolojiyi iki kez merge etmek mukerrer edge
-    URETMEMELIDIR (orn. topology.json dosyasi periyodik olarak yeniden
-    okunup merge edilirse)."""
+    """Merging the same static topology twice must not produce duplicate edges
+(e.g. if topology.json is periodically re-read and merged)."""
 
     builder = NetworkXGraphBuilder()
     base_snapshot = builder.build(events=[], feature_vectors=[])
@@ -242,8 +235,8 @@ def test_merge_static_topology_preserves_existing_behavioral_edges() -> None:
     merged = builder.merge_static_topology(base_snapshot, topology_edges=[("host-c", "host-d")])
 
     relations = {e.relation for e in merged.edges}
-    assert RelationType.AUTHENTICATES_TO in relations  # eski davranissal edge kaybolmamis
-    assert len(merged.edges) == 2  # eski + yeni statik edge
+    assert RelationType.AUTHENTICATES_TO in relations  # Existing behavioral edge was preserved
+    assert len(merged.edges) == 2  # Existing behavioral edge plus new static edge
 
 def test_merge_detected_edges_preserves_relation_weight_and_technique() -> None:
     builder = NetworkXGraphBuilder()

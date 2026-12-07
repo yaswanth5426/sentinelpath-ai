@@ -1,25 +1,23 @@
 """
 api.main
-==========
+========
 
-FastAPI uygulamasi -- BILEREK ince bir katmandir. Tum is mantigi
-`orchestration.pipeline_orchestrator.PipelineOrchestrator`'da yasar
-(bkz. ADR 0011). Bu dosyanin tek sorumlulugu: HTTP istek/yanit <-> domain
-tipi donusumu.
+FastAPI application — intentionally a thin layer. All business logic lives in
+`orchestration.pipeline_orchestrator.PipelineOrchestrator` (see ADR 0011). This
+module only converts HTTP requests/responses to and from domain types.
 
-CALISTIRMA:
+RUN:
     pip install -e ".[api]"
     uvicorn sentinelpath.api.main:app --reload
 
-Sonra:
-    http://localhost:8000/docs        -> otomatik OpenAPI dokumantasyonu
-    http://localhost:8000/dashboard/  -> statik dashboard sayfasi
+Then open:
+    http://localhost:8000/docs        -> automatic OpenAPI documentation
+    http://localhost:8000/dashboard/  -> static dashboard
 
-NOT (durustluk): Bu dosya, pydantic/fastapi bu gelistirme ortaminda
-kurulu olmadigi ve internet erisimi kapali oldugu icin CALISTIRILARAK
-DOGRULANAMADI. Sozdizimi `python -m py_compile` ile kontrol edildi.
-Is mantigi (PipelineOrchestrator) ayrica ve TAM olarak test edildi --
-bkz. tests/test_pipeline_orchestrator.py.
+Note: This module could not be run in the original development environment
+because Pydantic/FastAPI were unavailable and network access was disabled.
+Syntax was checked with `python -m py_compile`; PipelineOrchestrator business
+logic is tested separately (see tests/test_pipeline_orchestrator.py).
 """
 
 from __future__ import annotations
@@ -46,22 +44,17 @@ app = FastAPI(
     version="0.1.0",
 )
 
-# static/dashboard, `src/sentinelpath/` PAKETININ ICINDE tutulur (repo
-# kokunde DEGIL). Gerekce: `pip install -e ".[api]"` (gelistirme) ile
-# `pip install ".[api]"` (production, editable OLMAYAN) arasinda dosya
-# yollari FARKLI davranir -- bir paket ICINDEKI dosyalar her iki
-# senaryoda da `__file__`'a GORECELI olarak bulunabilirken, repo
-# KOKUNE goreli bir yol (orn. 4 seviye yukari) sadece kaynak agacindan
-# calisirken (editable/gelistirme) dogru sonuc verir, gercek bir
-# `site-packages` kurulumunda YANLIS yere isaret eder. Bu hata Faz 10'da
-# Docker imaji tasarlanirken bulundu (bkz. ADR 0012).
+# Keep static/dashboard inside the `src/sentinelpath/` package, not at the
+# repository root. Paths behave differently for editable development installs
+# and regular production installs. Package-relative paths work in both, while
+# repository-relative paths fail in `site-packages`. This issue was found while
+# designing the Phase 10 Docker image (see ADR 0012).
 #
-# EK GUVENCE: `SENTINELPATH_STATIC_DIR` ortam degiskeni VARSA, paket-
-# goreli hesaplamanin YERINE gecer. Bu, Docker imajinin, wheel'in
-# statik dosyalari fiilen icerip icermedigine dair BELIRSIZLIGE hic
-# bagimli kalmadan (bu sandbox'ta hatchling kurulu olmadigi icin bu
-# davranis test EDILEMEDI), statik dosyalarin konumunu ACIKCA kontrol
-# edebilmesini saglar -- bkz. Dockerfile.
+# As an additional guarantee, the `SENTINELPATH_STATIC_DIR` environment
+# variable overrides the package-relative path. Docker can therefore control
+# the static-file location explicitly without relying on wheel contents (this
+# behavior could not be tested in the original environment because hatchling
+# was unavailable; see Dockerfile).
 _static_dir_override = os.environ.get("SENTINELPATH_STATIC_DIR")
 _STATIC_DASHBOARD_DIR = (
     Path(_static_dir_override)
@@ -83,9 +76,10 @@ def health() -> HealthResponse:
 
 @app.post("/api/v1/predict", response_model=ReportResponse)
 def predict(request: PredictRequest) -> ReportResponse:
-    """Faz 3-8 pipeline'inin tamamini calistirir ve bir SentinelPathReport
-    dondurur. Is mantigi tamamen PipelineOrchestrator'da yasar -- bu
-    fonksiyon sadece Pydantic <-> domain donusumu yapar.
+    """Run the Phase 3–8 pipeline and return a SentinelPathReport.
+
+    Business logic lives in PipelineOrchestrator; this function only converts
+    between Pydantic and domain types.
     """
 
     try:
@@ -141,18 +135,17 @@ def predict(request: PredictRequest) -> ReportResponse:
 def _to_domain_event(event_request) -> NormalizedEvent:  # type: ignore[no-untyped-def]
     """NormalizedEventRequest (Pydantic) -> NormalizedEvent (domain dataclass).
 
-    `source` alani bir string olarak gelir (HTTP JSON'da enum yoktur);
-    burada core.models.EventSource'a cevrilir. Bilinmeyen bir deger
-    gelirse ACIKCA 422 hatasi verilir (sessizce yanlis bir varsayilana
-    dusmek yerine).
+    The `source` field arrives as a string because HTTP JSON has no enum type;
+    convert it to `core.models.EventSource` here. Return an explicit 422 error
+    for unknown values instead of silently falling back to an incorrect default.
     """
 
     try:
         source = EventSource(event_request.source)
     except ValueError as exc:
         raise ValueError(
-            f"Gecersiz source degeri: {event_request.source!r}. "
-            f"Gecerli degerler: {[e.value for e in EventSource]}"
+            f"Invalid source value: {event_request.source!r}. "
+            f"Valid values: {[e.value for e in EventSource]}"
         ) from exc
 
     return NormalizedEvent(

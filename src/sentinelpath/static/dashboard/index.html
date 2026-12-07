@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="en">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -17,9 +17,9 @@
   </header>
 
   <main>
-    <section id="controls" aria-label="Senaryo seçimi">
-      <button id="load-demo-btn">Demo senaryosunu çalıştır</button>
-      <button id="load-lanl-btn">Gerçek LANL verisiyle çalıştır</button>
+    <section id="controls" aria-label="Scenario selection">
+      <button id="load-demo-btn">Run demo scenario</button>
+      <button id="load-lanl-btn">Run with real LANL data</button>
       <span id="status-text" aria-live="polite"></span>
     </section>
 
@@ -27,50 +27,50 @@
       <div class="pipeline-steps">
         <div class="step">
           <span class="step-num">1</span>
-          <h3>Topla</h3>
-          <p>Ağ/kimlik doğrulama olaylarını (pcap, LANL log) ortak bir formata çevirir.</p>
+          <h3>Collect</h3>
+          <p>Converts network and authentication events (pcap, LANL logs) into a common format.</p>
         </div>
         <div class="step-arrow" aria-hidden="true">→</div>
         <div class="step">
           <span class="step-num">2</span>
-          <h3>Grafiği Kur</h3>
-          <p>Gözlemlenen davranıştan bir saldırı grafiği (attack graph) oluşturur.</p>
+          <h3>Build the Graph</h3>
+          <p>Builds an attack graph from observed behavior.</p>
         </div>
         <div class="step-arrow" aria-hidden="true">→</div>
         <div class="step">
           <span class="step-num">3</span>
-          <h3>Tahmin Et</h3>
-          <p>Ağırlıklı Markov modeliyle olası sonraki adımları sıralar.</p>
+          <h3>Predict</h3>
+          <p>Ranks likely next steps with a weighted Markov model.</p>
         </div>
         <div class="step-arrow" aria-hidden="true">→</div>
         <div class="step">
           <span class="step-num">4</span>
-          <h3>Puanla &amp; Öner</h3>
-          <p>Risk skoru üretir, MITRE ATT&amp;CK'e dayalı önlemler önerir.</p>
+          <h3>Score &amp; Recommend</h3>
+          <p>Calculates risk scores and recommends mitigations based on MITRE ATT&amp;CK.</p>
         </div>
       </div>
-      <p class="intro-hint">Yukarıdaki butonlardan birine tıklayarak pipeline'ı gerçek verilerle çalıştırın.</p>
+      <p class="intro-hint">Choose one of the buttons above to run the pipeline with real data.</p>
     </section>
 
-    <section id="results" hidden aria-label="Analiz sonuçları">
+    <section id="results" hidden aria-label="Analysis results">
       <div class="panel">
-        <h2>Saldırı grafiği (tahmin edilen sonraki adımlar)</h2>
+        <h2>Attack graph (predicted next steps)</h2>
         <div id="graph-container"></div>
       </div>
 
       <div class="panel">
-        <h2>Risk skorları</h2>
+        <h2>Risk scores</h2>
         <p id="risk-table-caption" class="table-caption"></p>
         <table id="risk-table">
           <thead>
             <tr>
-              <th>Hedef host</th>
-              <th>MITRE Teknik</th>
-              <th>Olasılık</th>
-              <th>Varlık kritikliği</th>
-              <th>Teknik şiddeti</th>
-              <th>Risk skoru</th>
-              <th>Baseline güveni</th>
+              <th>Target host</th>
+              <th>MITRE technique</th>
+              <th>Probability</th>
+              <th>Asset criticality</th>
+              <th>Technique severity</th>
+              <th>Risk score</th>
+              <th>Baseline confidence</th>
             </tr>
           </thead>
           <tbody id="risk-table-body"></tbody>
@@ -78,7 +78,7 @@
       </div>
 
       <div class="panel recommendations-panel">
-        <h2>Öneriler</h2>
+        <h2>Recommendations</h2>
         <ul id="recommendations-list"></ul>
       </div>
     </section>

@@ -2,29 +2,25 @@
 reporting.infrastructure.json_reporting
 ==========================================
 
-ReportingPort'un iki cikti formatini karsilayan implementasyonu:
-1. Genel amacli JSON (to_json)
-2. MITRE ATT&CK Navigator layer formati v4.5 (to_attack_navigator_layer)
+Implementation of ReportingPort's two output formats:
+1. General-purpose JSON (`to_json`)
+2. MITRE ATT&CK Navigator layer format v4.5 (`to_attack_navigator_layer`)
 
-NAVIGATOR LAYER FORMATI HAKKINDA
+ABOUT THE NAVIGATOR LAYER FORMAT
 ----------------------------------
-Sema, MITRE'nin resmi spesifikasyonuna gore dogrulanmistir:
+The schema was validated against MITRE's official specification:
 https://github.com/mitre-attack/attack-navigator/blob/master/layers/spec/v4.5/layerformat.md
 
-Onemli kisitlamalar:
-- `versions.navigator` en az "4.9.0" olmalidir, `versions.layer` "4.5"
-  olmalidir (spesifikasyonun kendi zorunlulugu).
-- `versions.attack` OPSIYONELDIR ve BILEREK atlanmistir -- hangi ATT&CK
-  veri surumune karsilik geldigini iddia etmek, bu kodun yazildigi
-  tarihten sonra ATT&CK veri seti guncellenirse yanlis olabilir. Bir
-  kurum kendi ATT&CK surumunu biliyorsa, donen dict'e sonradan
-  `versions["attack"] = "..."` ekleyebilir.
-- Ayni teknik ID'si BIRDEN FAZLA farkli hedef node icin farkli skorlarla
-  gorunebilir (orn. T1078 hem host-b hem host-c icin tahmin edilmis
-  olabilir). Navigator, teknik basina TEK bir skoru destekler -- bu
-  yuzden EN YUKSEK skor alinir (en kotu senaryoyu one cikarmak,
-  guvenlik baglaminda daha temkinli bir secimdir) ve diger hedefler
-  teknigin metadata'sinda listelenir.
+Important constraints:
+- `versions.navigator` at least "4.9.0" must be, `versions.layer` "4.5"
+  must be (required by the specification).
+- `versions.attack` is optional and intentionally omitted. Claiming a specific
+  ATT&CK data version may become incorrect as the dataset changes. An
+  organization that knows its ATT&CK version can add `versions["attack"]`
+  to the returned dictionary.
+- A technique ID can have different scores for multiple targets. Navigator
+  supports one score per technique, so the highest score is used and other
+  targets are listed in the technique metadata.
 """
 
 from __future__ import annotations
@@ -35,24 +31,22 @@ from datetime import datetime
 
 from sentinelpath.core.models import SentinelPathReport
 
-# Risk skoru (0-100) icin renk gradyani: DUSUK skor = yesil (guvenli),
-# YUKSEK skor = kirmizi (tehlikeli). MITRE'nin kendi ornek layer'i
-# (bkz. spec) bunun tersini kullanir (onlarin baglaminda skor "tespit
-# kapsami" gibi baska bir anlam tasiyabilir) -- bizim baglamimizda
-# YUKSEK risk = KOTU oldugu icin kirmizi ile eslestirilmelidir.
-RISK_GRADIENT_COLORS = ["#8ec843", "#ffe766", "#ff6666"]  # yesil -> sari -> kirmizi
+# Risk score (0-100) gradient: low = green (safe), high = red (dangerous).
+# MITRE's example layer uses the reverse direction because its score can
+# represent detection coverage. Here, high risk is unfavorable and uses red.
+RISK_GRADIENT_COLORS = ["#8ec843", "#ffe766", "#ff6666"]  # green -> yellow -> red
 
 
 def _json_default(obj: object) -> str:
     if isinstance(obj, datetime):
         return obj.isoformat()
-    raise TypeError(f"{type(obj)} JSON'a cevrilemez")
+    raise TypeError(f"{type(obj)} cannot be serialized to JSON")
 
 
 class JSONReporting:
-    """ReportingPort'u JSON ve ATT&CK Navigator layer formatlariyla
-    karsilayan adapter. `domain.ports.ReportingPort`'tan miras ALMAZ
-    (Protocol, yapisal tiplemedir).
+    """Adapter implementing ReportingPort for JSON and ATT&CK Navigator
+    layers. It does not inherit from `domain.ports.ReportingPort` because
+    Protocol uses structural typing.
     """
 
     def to_json(self, report: SentinelPathReport) -> str:
@@ -60,8 +54,8 @@ class JSONReporting:
         return json.dumps(report_dict, default=_json_default, indent=2, ensure_ascii=False)
 
     def to_attack_navigator_layer(self, report: SentinelPathReport) -> dict:
-        # Ayni teknik birden fazla hedef icin gorunuyorsa, EN YUKSEK
-        # skoru ve o skora ait detaylari sakla (bkz. modul docstring'i).
+        # If a technique appears for multiple targets, retain the highest
+        # score and its details (see the module docstring).
         best_by_technique: dict[str, dict] = {}
         for rs in report.risk_scores:
             existing = best_by_technique.get(rs.technique_id)
@@ -78,14 +72,14 @@ class JSONReporting:
         techniques = []
         for technique_id, info in best_by_technique.items():
             metadata = [
-                {"name": "hedef_host", "value": info["target_node"]},
-                {"name": "olasilik", "value": f"{info['probability']:.2f}"},
-                {"name": "varlik_kritikligi", "value": f"{info['asset_criticality']:.2f}"},
-                {"name": "teknik_siddeti", "value": f"{info['technique_severity']:.2f}"},
+                {"name": "target_host", "value": info["target_node"]},
+                {"name": "probability", "value": f"{info['probability']:.2f}"},
+                {"name": "asset_criticality", "value": f"{info['asset_criticality']:.2f}"},
+                {"name": "technique_severity", "value": f"{info['technique_severity']:.2f}"},
             ]
             if info["baseline_confidence"] is not None:
                 metadata.append(
-                    {"name": "baseline_guveni", "value": f"{info['baseline_confidence']:.2f}"}
+                    {"name": "baseline_confidence", "value": f"{info['baseline_confidence']:.2f}"}
                 )
 
             techniques.append(
@@ -94,8 +88,8 @@ class JSONReporting:
                     "score": round(info["score"], 1),
                     "color": "",
                     "comment": (
-                        f"SentinelPath AI tahmini -- hedef: {info['target_node']}, "
-                        f"kaynak: {report.target_node}"
+                        f"SentinelPath AI prediction — target: {info['target_node']}, "
+                        f"source: {report.target_node}"
                     ),
                     "enabled": True,
                     "showSubtechniques": True,
@@ -108,15 +102,15 @@ class JSONReporting:
             "versions": {
                 "navigator": "4.9.1",
                 "layer": "4.5",
-                # NOT: "attack" alani BILEREK atlandi (bkz. modul docstring'i)
+                # The optional "attack" field is intentionally omitted (see module docstring).
             },
             "domain": "enterprise-attack",
             "description": (
-                f"SentinelPath AI tarafindan {report.generated_at.isoformat()} tarihinde, "
-                f"{report.target_node} icin uretilen attack path tahmini "
+                f"Attack path prediction generated by SentinelPath AI for "
+                f"{report.target_node} at {report.generated_at.isoformat()} "
                 f"(pipeline v{report.pipeline_version})."
             ),
-            "sorting": 3,  # azalan skora gore sirala
+            "sorting": 3,  # Sort by descending score.
             "layout": {
                 "layout": "side",
                 "showID": True,
@@ -131,9 +125,9 @@ class JSONReporting:
                 "maxValue": 100,
             },
             "legendItems": [
-                {"label": "Dusuk risk", "color": RISK_GRADIENT_COLORS[0]},
-                {"label": "Orta risk", "color": RISK_GRADIENT_COLORS[1]},
-                {"label": "Yuksek risk", "color": RISK_GRADIENT_COLORS[2]},
+                {"label": "Low risk", "color": RISK_GRADIENT_COLORS[0]},
+                {"label": "Medium risk", "color": RISK_GRADIENT_COLORS[1]},
+                {"label": "High risk", "color": RISK_GRADIENT_COLORS[2]},
             ],
             "showTacticRowBackground": False,
         }

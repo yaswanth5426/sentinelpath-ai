@@ -59,7 +59,7 @@ def test_candidates_without_last_hop_technique_are_excluded() -> None:
     model = WeightedMarkovPredictionModel()
     paths = [
         _path(("a", "b"), [RelationType.OBSERVED_LATERAL_MOVEMENT], [1.0], [("T1021.001",)]),
-        _path(("a", "c"), [RelationType.NETWORK_REACHABLE], [5.0], [()]),  # teknik yok -> elenir
+        _path(("a", "c"), [RelationType.NETWORK_REACHABLE], [5.0], [()]),  # no technique -> excluded
     ]
 
     result = model.predict(paths)
@@ -75,7 +75,7 @@ def test_all_candidates_without_technique_yields_empty_predictions() -> None:
     result = model.predict(paths)
 
     assert result.predictions == ()
-    assert result.target_node == "a"  # target_node yine de cikarilabilmeli
+    assert result.target_node == "a"  # target_node should still be available
 
 
 def test_higher_weight_path_gets_higher_probability() -> None:
@@ -89,13 +89,12 @@ def test_higher_weight_path_gets_higher_probability() -> None:
 
     prob_by_technique = {p.technique_id: p.probability for p in result.predictions}
     assert prob_by_technique["T1021.001"] > prob_by_technique["T1021.002"]
-    assert abs(sum(prob_by_technique.values()) - 1.0) < 1e-9  # normalize edilmis
+    assert abs(sum(prob_by_technique.values()) - 1.0) < 1e-9  # normalized
 
 
 def test_relation_prior_boosts_lateral_movement_over_equal_weight_reachable() -> None:
-    """Ayni agirlikta (1.0) iki yol olsa bile, OBSERVED_LATERAL_MOVEMENT
-    iliskisi NETWORK_REACHABLE'dan daha yuksek onceklige (prior) sahip
-    olmali (bkz. DEFAULT_RELATION_PRIORS)."""
+    """Even when two paths have equal weight (1.0), OBSERVED_LATERAL_MOVEMENT
+    should have a higher prior than NETWORK_REACHABLE (see DEFAULT_RELATION_PRIORS)."""
 
     model = WeightedMarkovPredictionModel()
     paths = [
@@ -110,10 +109,10 @@ def test_relation_prior_boosts_lateral_movement_over_equal_weight_reachable() ->
 
 
 def test_weak_additional_hop_reduces_relative_score() -> None:
-    """Zayif (dusuk agirlikli) bir ek hop, zinciri gerceten ZAYIFLATIR --
-    ama bu 'her uzun zincir dogal olarak dusuk skorludur' anlamina
-    GELMEZ (bkz. modul docstring'indeki durustluk notu). Bu test sadece
-    ZAYIF bir ek hop eklendiginde skorun dustugunu dogrular."""
+    """Adding a weak (low-weight) hop should weaken the chain,
+    but this does not mean every longer chain naturally has a lower score
+    (see the honesty note in the module docstring). Verify only that the
+    additional weak hop lowers the score."""
 
     model = WeightedMarkovPredictionModel()
     paths = [
@@ -121,7 +120,7 @@ def test_weak_additional_hop_reduces_relative_score() -> None:
         _path(
             ("a", "x", "c"),
             [RelationType.OBSERVED_LATERAL_MOVEMENT, RelationType.NETWORK_REACHABLE],
-            [5.0, 0.1],  # ikinci hop COK zayif gozlemlenmis
+            [5.0, 0.1],  # second hop has very weak observed weight
             [(), ("T1078",)],
         ),
     ]
@@ -133,19 +132,17 @@ def test_weak_additional_hop_reduces_relative_score() -> None:
 
 
 def test_strong_multi_hop_chain_can_outscore_weak_single_hop() -> None:
-    """DURUSTLUK TESTI: iki hop'ta da GUCLU kanit varsa, bu zincir tek
-    hop'luk ZAYIF bir alternatiften DAHA YUKSEK skor alabilir. Bu,
-    'kisa yol her zaman kazanir' gibi yanlis bir varsayimin koda
-    sizmadigini dogrular (bkz. modul docstring'i, 'IKINCI DURUSTLUK
-    NOTU')."""
+    """HONESTY TEST: if both hops have strong evidence, this multi-hop chain
+can score higher than a weak single-hop alternative. This verifies the
+second limitation described in the module docstring has not entered the code."""
 
     model = WeightedMarkovPredictionModel()
     paths = [
-        _path(("a", "b"), [RelationType.NETWORK_REACHABLE], [1.0], [("T1078",)]),  # zayif, tek hop
+        _path(("a", "b"), [RelationType.NETWORK_REACHABLE], [1.0], [("T1078",)]),  # weak, single hop
         _path(
             ("a", "x", "c"),
             [RelationType.OBSERVED_LATERAL_MOVEMENT, RelationType.OBSERVED_LATERAL_MOVEMENT],
-            [10.0, 10.0],  # iki hop'ta da COK guclu kanit
+            [10.0, 10.0],  # strong evidence on both hops
             [(), ("T1021.001",)],
         ),
     ]
@@ -157,8 +154,8 @@ def test_strong_multi_hop_chain_can_outscore_weak_single_hop() -> None:
 
 
 def test_only_last_hop_technique_is_used_not_earlier_hops() -> None:
-    """Coklu-hop'lu bir yolda, ILK hop'un teknigi 'sonraki adim' olarak
-    ONERILMEMELIDIR -- sadece SON hop'un teknigi kullanilmalidir."""
+    """For a multi-hop path, do not recommend the first hop technique as the
+next step; use only the final hop technique."""
 
     model = WeightedMarkovPredictionModel()
     paths = [
@@ -166,14 +163,14 @@ def test_only_last_hop_technique_is_used_not_earlier_hops() -> None:
             ("a", "b", "c"),
             [RelationType.OBSERVED_LATERAL_MOVEMENT, RelationType.AUTHENTICATES_TO],
             [1.0, 1.0],
-            [("T1021.001",), ("T1078",)],  # ilk hop: T1021.001, son hop: T1078
+            [("T1021.001",), ("T1078",)],  # first hop: T1021.001, final hop: T1078
         ),
     ]
 
     result = model.predict(paths)
     technique_ids = {p.technique_id for p in result.predictions}
 
-    assert technique_ids == {"T1078"}  # SADECE son hop'un teknigi
+    assert technique_ids == {"T1078"}  # Only the final hop technique
     assert "T1021.001" not in technique_ids
 
 

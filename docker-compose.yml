@@ -1,11 +1,9 @@
 version: "3.9"
 
-# Bu MVP asamasinda TEK bir servis var: api. Bir veritabani servisi
-# (postgres) BILEREK eklenmedi -- pyproject.toml'da PostgreSQL
-# bagimliligi listeli olsa da, henuz hicbir fazda gercek bir
-# persistans implementasyonu yazilmadi (bkz. ADR 0012, madde 3).
-# Asagida, o implementasyon yazildiginda kullanilmak uzere bir sablon
-# yorum satiri olarak birakilmistir.
+# The MVP has one service: api. A database service (PostgreSQL) is intentionally
+# omitted. Although PostgreSQL is listed in pyproject.toml, persistence has not
+# been implemented (see ADR 0012, item 3). A template is commented out below for
+# future use.
 
 services:
   api:
@@ -27,13 +25,13 @@ services:
       start_period: 10s
       retries: 3
 
-  # --- GELECEK: persistans implementasyonu yazildiginda ---
+  # --- FUTURE: enable when persistence is implemented ---
   # db:
   #   image: postgres:16-alpine
   #   environment:
   #     POSTGRES_DB: sentinelpath
   #     POSTGRES_USER: sentinelpath
-  #     POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}"  # .env dosyasindan, ASLA hardcode edilmez
+  #     POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}"  # Read from .env; never hard-code.
   #   volumes:
   #     - sentinelpath_pgdata:/var/lib/postgresql/data
   #   ports:

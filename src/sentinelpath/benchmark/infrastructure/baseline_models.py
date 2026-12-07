@@ -2,15 +2,14 @@
 benchmark.infrastructure.baseline_models
 ============================================
 
-SentinelBench icin, PredictionModelPort'a uyan, KASITLI OLARAK basit
-kiyaslama modelleri. Bunlarin amaci "iyi" olmak degil -- ana modelimizin
-(WeightedMarkovModel, ADR 0009) bu basit alternatiflerden GERCEKTEN daha
-iyi performans gosterip gostermedigini olcmek. Bir model, rastgele
-tahminden daha iyi degilse, o modelin degeri supheli demektir.
+Simple baseline models for SentinelBench that implement
+PredictionModelPort. Their purpose is not to be "good" but to measure
+whether our main model (WeightedMarkovModel, ADR 0009) actually performs
+better than these simple alternatives. A model that does not outperform\nrandom guessing has questionable value.
 
-Ikisi de ground truth'a (redteam.txt) HICBIR SEKILDE bakmaz -- sadece
-kendilerine verilen candidate_paths listesinin YAPISINA bakarlar (bkz.
-LEAKAGE_PREVENTION.md, Kategori 1).
+Neither model reads ground truth (redteam.txt); they inspect only the
+structure of the candidate_paths list they receive (see category 1 in
+LEAKAGE_PREVENTION.md).
 """
 
 from __future__ import annotations
@@ -29,9 +28,9 @@ def _technique_for(path: CandidatePath) -> str:
 
 
 class RandomBaselineModel:
-    """Her aday yola RASTGELE (ama normalize edilmis) bir olasilik
-    atar. Herhangi bir gercek modelin GECMESI gereken en dusuk cita --
-    bunu gecemeyen bir model, hicbir gercek sinyal yakalamiyor demektir.
+    """Assign a random (but normalized) probability to each candidate
+    path. This is the minimum bar for any real model; failing to beat it
+    means the model is not capturing a useful signal.
     """
 
     def __init__(self, seed: int | None = None) -> None:
@@ -65,11 +64,11 @@ class RandomBaselineModel:
 
 
 class MostConnectedBaselineModel:
-    """Bir hedefe ULASAN aday yol SAYISINA gore siralar (agirliklara
-    DEGIL, sadece cok-yollu-baglanabilirlige bakar). Ana Weighted Markov
-    modelinden (ADR 0009) kasitli olarak daha basit -- gercek kenar
-    agirliklarini (gozlemlenen davranis siklig/turu) hic kullanmaz,
-    sadece graf TOPOLOJISININ kendisine bakar.
+    """Rank by the number of candidate paths reaching each target, not
+    by their weights; this measures only multi-path connectivity. It is
+    intentionally simpler than the main Weighted Markov model (ADR 0009):
+    it ignores observed edge weights (behavior frequency/type) and uses
+    only the graph topology.
     """
 
     def predict(self, candidate_paths: list[CandidatePath]) -> PredictionResult:

@@ -2,18 +2,17 @@
 feature_extraction.infrastructure.rule_based_extractor
 ==========================================================
 
-MVP icin FeatureExtractorPort'un saf Python (stdlib) implementasyonu.
-Pandas/numpy KULLANILMAZ -- gerekce ARCHITECTURE.md'de ve bu fazin
-sohbet gecmisindeki analizde detaylandirilmistir: port imzasi tek-host
-calisir (`extract(host_id, events, ...)`), pandas'in asil gucu olan
-toplu (batch) vektorlestirmeyi bu arayuzde kullanamayiz; bu olcekte
-(host basina yuzlerce event) saf Python dongusu hem yeterince hizli
-hem tip-guvenlidir (mypy ile).
+Pure Python (stdlib) implementation of FeatureExtractorPort for the MVP.
+Pandas/numpy are not used; see ARCHITECTURE.md and the analysis for this
+phase. The port operates on one host at a time (`extract(host_id, events,
+...)`), so it cannot use pandas' main strength, batch vectorization. At
+this scale (hundreds of events per host), a plain Python loop is fast
+enough and type-safe (with mypy).
 
-Eger ileride tum hostlar icin TOPLU ozellik cikarimi ihtiyaci dogarsa
-(performans darbogazi kanitlanirsa), ayni port'u karsilayan bir
-PandasFeatureExtractorAdapter yazilabilir -- use-case katmani hicbir
-degisikligie ugramaz.
+If batch feature extraction across all hosts is needed in the future
+(after a performance bottleneck is demonstrated), a
+PandasFeatureExtractorAdapter can implement the same port without
+requiring changes to the use-case layer.
 """
 
 from __future__ import annotations
@@ -32,25 +31,23 @@ FEATURE_NAMES: tuple[str, ...] = (
 
 
 class RuleBasedFeatureExtractor:
-    """FeatureExtractorPort'u kural-tabanli (istatistiksel olmayan)
-    hesaplamalarla karsilayan adapter. `domain.ports.FeatureExtractorPort`'tan
-    miras ALMAZ (Protocol yapisal tiplemedir) -- imzayi karsiladigi icin
-    otomatik olarak o tipten sayilir.
+    """Adapter implementing FeatureExtractorPort with rule-based
+    (non-statistical) calculations. It does not inherit from
+    `domain.ports.FeatureExtractorPort` (Protocol uses structural typing);
+    matching the signature is sufficient for it to satisfy the type.
     """
 
     def __init__(
         self, business_hours_start: int | None = None, business_hours_end: int | None = None
     ) -> None:
-        # Not: get_settings() SADECE gerektiginde (bir parametre eksikse)
-        # cagirilir. Boylece bu sinif, testlerde acik parametrelerle
-        # kullanildiginda pydantic-settings'in kurulu olmasini GEREKTIRMEZ
-        # -- Faz 2'deki "lazy import" prensibiyle ayni mantik.
+        # Call get_settings() only when needed (if a parameter is missing).
+        # Tests can pass explicit parameters without requiring
+        # pydantic-settings, following the lazy import principle from phase 2.
         if business_hours_start is None or business_hours_end is None:
-            # Lazy import: config.settings, pydantic-settings'e bagimlidir.
-            # Bu importu fonksiyon icine almak, business_hours degerleri
-            # ACIKCA verildiginde bu sinifin pydantic-settings kurulu
-            # olmadan da kullanilabilmesini saglar (bkz. Faz 2, ADR 0003
-            # ile ayni "lazy import" prensibi).
+            # Lazy import: config.settings, depends on pydantic-settings.
+            # Keeping this import inside the function lets the class work
+            # without pydantic-settings when business hours are explicit
+            # (same lazy import principle as phase 2, ADR 0003).
             from sentinelpath.config.settings import get_settings
 
             settings = get_settings()
@@ -95,7 +92,7 @@ class RuleBasedFeatureExtractor:
             observed_techniques=self._observed_techniques(host_events),
         )
 
-    # --- Ozel hesaplama metodlari (her biri tek bir ozelligin sorumlusu) ---
+    # --- Private calculation methods (each handles one feature) ---
 
     @staticmethod
     def _distinct_users_count(host_events: list[NormalizedEvent]) -> int:
@@ -109,18 +106,15 @@ class RuleBasedFeatureExtractor:
 
     @staticmethod
     def _failed_auth_ratio(host_events: list[NormalizedEvent]) -> float:
-        """AUTH kaynakli, metadata['outcome'] alani DOLU olan event'ler
-        uzerinden hesaplanir. 'outcome' bilgisi olmayan event'ler ne
-        basari ne basarisizlik sayilir -- yanlis varsayimda bulunmamak
-        icin paydaya dahil edilmezler.
+        """Compute from AUTH events whose metadata contains `outcome`.
+        Events without `outcome` count as neither success nor failure and
+        are excluded from the denominator to avoid an unsupported assumption.
 
-        NOT (dikkat edilmesi gereken sinirlama): Eger hicbir AUTH
-        event'inde 'outcome' bilgisi yoksa, bu metod 0.0 doner. Bu 0.0,
-        "hep basarili" anlamina GELMEZ -- "yeterli sinyal yok" anlamina
-        gelir. Bu ayrimin kaybolmasi, Faz 5/6'da yanlis guvenle
-        yorumlanan bir baseline'a yol acabilir; bu yuzden burada acikca
-        not ediyoruz (ileride ayri bir 'confidence' alani eklenmesi
-        degerlendirilebilir).
+        Note: If no AUTH event has an `outcome`, this method returns 0.0.
+        That does not mean "always successful"; it means "not enough
+        signal." Losing this distinction could lead to an incorrectly
+        trusted baseline in phases 5/6. A separate `confidence` field may
+        be considered in the future.
         """
 
         auth_events = [

@@ -2,24 +2,22 @@
 logging_setup
 =============
 
-NEDEN structlog + JSON, NEDEN standart logging insan-okunur format degil?
------------------------------------------------------------------------------
-SentinelPath AI, felsefesi geregi bir gun baska bir SIEM/log toplama
-sistemine kendi loglarini besleyebilecek bir arac olmalidir (projenin
-kendi vizyonuyla tutarli: bir guvenlik araci uretecegi verinin de
-makine-tarafindan islenebilir olmasini saglamalidir).
+WHY structlog + JSON instead of human-readable standard logging?
+----------------------------------------------------------------
+SentinelPath AI should eventually be able to send its logs to another
+SIEM/log collection system, consistent with the project's goal of producing
+data that security tools can process automatically.
 
-JSON formatinda structured logging'in somut faydalari:
-  1. Her log satiri dogrudan bir log toplama sistemine (ELK, Loki, Splunk)
-     parse edilmeden beslenebilir.
-  2. `structlog.contextvars` ile bir istek boyunca (orn. tek bir
-     tahmin cagrisi) `request_id` gibi bir baglam otomatik olarak her log
-     satirina eklenebilir -- dagitik/async pipeline'da (Collector'dan
-     Reporting'e kadar) hangi log satirinin hangi istege ait oldugunu
-     izlemek icin kritik.
-  3. Gelistirme ortaminda okunabilirlik icin `log_format=console`
-     secenegiyle insan-okunur renkli ciktiya gecilebilir (bkz.
-     config/settings.py) -- production'da JSON, gelistirmede konsol.
+Structured JSON logging has practical benefits:
+  1. Each log line can be sent directly to a collection system (ELK, Loki,
+     Splunk) without parsing.
+  2. `structlog.contextvars` can automatically attach context such as
+     `request_id` to every log line during a request (e.g. one prediction).
+     This is essential for tracing log lines across a distributed/async
+     pipeline from Collector to Reporting.
+  3. For readability during development, `log_format=console` selects
+     human-readable colored output (see config/settings.py); use JSON in
+     production and console output in development.
 """
 
 from __future__ import annotations
@@ -32,25 +30,23 @@ try:
     import structlog
 
     _STRUCTLOG_AVAILABLE = True
-except ImportError:  # pragma: no cover - yalniz structlog kurulu olmayan ortamlarda
+except ImportError:  # pragma: no cover - only when structlog is not installed
     _STRUCTLOG_AVAILABLE = False
 
 
 class _FallbackBoundLogger:
-    """structlog kurulu DEGILSE kullanilan, stdlib `logging` uzerine ince
-    bir sarmalayici.
+    """Thin wrapper around stdlib `logging`, used when structlog is absent.
 
-    NEDEN BU FALLBACK VAR?
-    -----------------------
-    structlog, pyproject.toml'da bir CEKIRDEK bagimliliktir (opsiyonel
-    degil) -- normal kurulumda her zaman mevcut olmalidir. Ancak bu
-    modulu import eden her dosya (orn. pcap_adapter.py) sadece loglama
-    icin cagirdigi bir yan-bagimlilik yuzunden CALISMAZ HALE gelmemelidir.
-    Bir loglama yardimcisinin eksikligi, asil is mantigini (Scapy pcap
-    okuma gibi) engellememelidir -- bu, "yan ozellik ana ozelligi kilitler"
-    turunden kirilgan bir tasarim olurdu. Bu fallback, structlog kurulana
-    kadar gecici olarak stdlib logging ile ayni cagirma imzasini
-    (`logger.info("event_adi", key=value, ...)`) korur.
+    WHY THIS FALLBACK?
+    ------------------
+    structlog is a core dependency in pyproject.toml, not optional, so it
+    should always be present in a normal installation. However, a module
+    that imports this one (e.g. pcap_adapter.py) should not fail at runtime
+    solely because a logging dependency is missing. A missing logging
+    helper should not block the main logic (such as reading a Scapy pcap).
+    Until structlog is installed, this fallback preserves the same call
+    signature with stdlib logging:
+    `logger.info("event_name", key=value, ...)`.
     """
 
     def __init__(self, name: str) -> None:
@@ -77,18 +73,18 @@ class _FallbackBoundLogger:
 
 
 def configure_logging() -> None:
-    """Uygulama baslangicinda BIR KEZ cagrilmasi gereken logging
-    yapilandirmasi. main.py / API entrypoint'inde en tepede cagrilmalidir.
+    """Configure logging once at application startup, near the top of
+    main.py or the API entry point.
 
-    structlog kurulu degilse bu fonksiyon sessizce hicbir sey yapmaz --
-    get_logger() zaten stdlib fallback'ine gececektir.
+    If structlog is unavailable, this function does nothing;
+    get_logger() will use the stdlib fallback.
     """
 
     if not _STRUCTLOG_AVAILABLE:
         logging.basicConfig(level=logging.INFO, stream=sys.stdout)
         return
 
-    from sentinelpath.config.settings import get_settings  # lazy: pydantic-settings'e bagimli
+    from sentinelpath.config.settings import get_settings  # lazy: depends on pydantic-settings
 
     settings = get_settings()
 
@@ -116,18 +112,17 @@ def configure_logging() -> None:
 
 
 def get_logger(name: str) -> Any:
-    """Modul bazinda logger almak icin kullanilir, orn.:
+    """Get a module-level logger, for example:
         logger = get_logger(__name__)
         logger.info("attack_path_computed", target_node="host-42", hop_count=3)
 
-    Not: `logger.info("mesaj", key=value, ...)` formati structlog'un
-    "event + structured fields" idiomudur -- f-string ile mesaj
-    formatlamak yerine (orn. f"host {host} icin {n} yol bulundu") her
-    zaman ayri alanlar kullanin. Bu, log'lari sonradan filtrelemeyi/arama
-    yapmayi (orn. 'tum hop_count > 3 olan loglar') mumkun kilar.
+    Note: `logger.info("message", key=value, ...)` follows structlog's
+    "event + structured fields" idiom. Prefer separate fields over
+    formatting a message with an f-string. This makes logs searchable and
+    filterable later (e.g. all logs where hop_count > 3).
 
-    structlog kurulu degilse, ayni cagirma imzasini destekleyen bir
-    stdlib-tabanli fallback dondurulur (bkz. _FallbackBoundLogger).
+    If structlog is unavailable, return a stdlib fallback with the same
+    call signature (see _FallbackBoundLogger).
     """
 
     if _STRUCTLOG_AVAILABLE:

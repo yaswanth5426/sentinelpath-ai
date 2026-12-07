@@ -15,15 +15,14 @@ venv/
 htmlcov/
 .coverage
 
-# --- Ortam / gizli bilgiler ---
-# KRITIK: Bu proje bir siber guvenlik araci oldugu icin .env dosyasi
-# gercek ortam bilgisi (host adlari, ic ag topolojisi) icerebilir.
-# Bu dosyanin asla commit edilmemesi, bir "guvenlik araci kendi hedef
-# ortamini sizdirir" senaryosunu onlemek acisindan ozellikle onemlidir.
+# --- Environment / secrets ---
+# IMPORTANT: As a cybersecurity tool, this project's .env file may contain
+# real environment details (hostnames, internal network topology). Never
+# commit it; this helps prevent the tool from exposing its own target environment.
 .env
 *.local.env
 
-# --- Veri / veritabani ---
+# --- Data / database ---
 *.db
 *.sqlite3
 /data/raw/

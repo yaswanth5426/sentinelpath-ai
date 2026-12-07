@@ -1,68 +1,51 @@
-# ADR 0012: Deployment yigin secimleri (Docker, docker-compose, CI)
+# ADR 0012: Deployment Stack
 
-**Durum:** Kabul edildi
-**Tarih:** Faz 10
-**Baglam:** Konteynerlestirme ve CI/CD (sistem promptunun orijinal 10 fazlik yol haritasinda Faz 10)
+**Status:** Accepted
+**Context:** Containerized deployment and continuous integration
 
-## Kararlar
+## Decision
 
-### 1. Base image: `python:3.11-slim` (Alpine veya tam image DEGIL)
+Use a multi-stage Docker build based on `python:3.11-slim`, run the service as a
+non-root user, provide a Docker Compose configuration, and use GitHub Actions
+for CI.
 
-| Secenek | Degerlendirme |
-|---|---|
-| `python:3.11-alpine` | En kucuk boyut, ama musl libc, numpy/pandas/networkx gibi C-extension bagimliliklarinin derlenmesinde SIK KARSILASILAN bir sorun kaynagidir (glibc varsayan wheel'ler calismaz, kaynaktan derleme gerekir -- build suresi ve karmasikligi artar) |
-| `python:3.11` (tam) | Gereksiz buyuk, kullanilmayan sistem araclarini icerir |
-| **`python:3.11-slim`** | **Secildi** -- glibc tabanli (bilimsel Python paketleriyle uyumlu), tam image'dan onemli olcude kucuk |
+## Rationale
 
-### 2. Coklu-asamali (multi-stage) Docker build
+The slim Debian-based image offers broad Python package compatibility without
+the extra size of a full image. Multi-stage builds keep compilers and build
+tools out of the runtime image. A non-root runtime user reduces privileges.
+Docker Compose and CI provide repeatable local deployment and automated checks.
 
-Tek asamali build yerine iki asama kullanilir: `builder` (derleme
-araclarini ve bagimliliklari kurar) ve final `runtime` asamasi (SADECE
-calisma zamani icin gerekli dosyalari kopyalar). Gerekce: bu, guvenlik
-odakli bir arac oldugu icin, kendi dagitim imajinin saldiri yuzeyini
-kucultmek tematik olarak da tutarli bir mühendislik pratiğidir --
-derleme araclari (gcc, vb.) production image'da BULUNMAMALIDIR.
+## Consequences
 
-### 3. docker-compose kapsami: SADECE `api` servisi (henuz veritabani servisi YOK)
+The runtime image is smaller and has a reduced attack surface. Docker-based
+checks require a Docker daemon; environments without one cannot perform a
+container build locally.
 
-Pyproject.toml'da SQLite/PostgreSQL bagimliliklari listeli olsa da,
-su ana kadar HICBIR fazda gercek bir veritabani persistans kodu
-YAZILMADI (Baseline Behavior bile bilerek in-memory, bkz. Faz 5). Bu
-yuzden docker-compose'a bir `db` servisi eklemek, karsiligi olmayan
-altyapi kurmak olurdu -- ADR 0001'deki "erken optimizasyon yapma"
-ilkesiyle ayni gerekce. `docker-compose.yml` icinde, persistans
-implementasyonu yazildiginda kullanilmak uzere YORUM SATIRI olarak bir
-`db` servisi sablonu birakildi.
+## Detailed Deployment Decisions
 
-### 4. CI/CD platformu: GitHub Actions
+1. **Base image:** `python:3.11-slim` was selected over Alpine, where musl libc
+   can prevent prebuilt scientific-package wheels from working and force slower,
+   more complex source builds. The full Python image contains unnecessary
+   system tools.
+2. **Multi-stage build:** a `builder` stage installs compilers and dependencies;
+   the final `runtime` stage copies only runtime requirements. Build tools such
+   as gcc must not remain in the production image.
+3. **Compose scope:** run only the `api` service. Although database packages are
+   listed, persistence has not been implemented; Baseline Behavior is
+   intentionally in-memory. A commented PostgreSQL service template is kept
+   for future persistence work.
+4. **CI platform:** GitHub Actions integrates directly with the planned GitHub
+   repository and needs no separate CI account. Other CI platforms were not
+   evaluated because there was no practical reason to switch.
+5. **CI dependencies:** install `.[dev,api,network,ml]` and run the full test
+   suite so optional Scapy/FastAPI/ML paths receive real execution on online
+   runners. Omit `gnn` and PyTorch because no GNN exists yet and the dependency
+   would needlessly lengthen CI.
 
-Proje acikca GitHub'da barindirilmak uzere tasarlandi (README, ARCHITECTURE.md
-referanslari). GitHub Actions, ek bir hesap/entegrasyon gerektirmeden
-dogrudan calisir -- baska bir CI platformu (GitLab CI, CircleCI)
-degerlendirilmedi cunku bu secim icin gercek bir alternatif yok.
-
-### 5. CI kapsami: TUM opsiyonel bagimliliklar KURULACAK
-
-Bu, projenin gelistirilmesi boyunca tekrar eden bir kisitlamayi COZER:
-bu sandbox ortaminda internet erisimi kapali oldugu icin `scapy`,
-`pydantic`, `fastapi`, `pytest` gibi bagimliliklar KURULAMADI ve bircok
-test (`test_pcap_adapter.py`, `test_weighted_markov_model.py`'nin
-pytest kismi, API katmani) sadece SOZDIZIMI seviyesinde dogrulanabildi.
-
-GitHub Actions runner'lari GERCEK internet erisimine sahiptir. CI
-is akisi `pip install -e ".[dev,api,network,ml]"` calistirarak TUM
-bu bagimliliklari kurar ve TUM test paketini (Scapy/FastAPI dahil)
-gercekten calistirir. `torch` (gnn ekstra grubu) BILEREK CI'a dahil
-EDILMEDI -- agir bir bagimliliktir ve henuz hicbir GNN implementasyonu
-yazilmadi (bkz. ADR 0009), CI suresini gereksiz uzatirdi.
-
-## Sonuclar
-
-- **Olumlu:** CI, bu projenin gelistirme sirasinda "bu ortamda test
-  edemedim" diye isaretlenen HER SEYI nihayet gercekten dogrulayacak.
-  Bu, projenin kendi durustluk ilkesinin (bkz. tum ADR'ler ve fazlardaki
-  "durustluk notlari") dogal bir tamamlanma noktasidir.
-- **Olumsuz:** Bu sandbox'ta Docker daemon KURULU DEGIL -- `docker build`
-  bu ortamda calistirilarak dogrulanamadi. Dockerfile ve docker-compose.yml
-  sozdizimi/mantik olarak gozden gecirildi ama GERCEK bir build/run
-  denemesi kullanicinin kendi ortaminda yapilmalidir.
+The original offline sandbox lacked internet access and could not install
+Scapy, Pydantic, FastAPI, or pytest, leaving several checks syntax-only. CI
+completes that validation. Docker itself was not installed in that sandbox, so
+a local image build/run could not be verified there; the Dockerfile and Compose
+configuration received review only, and users must verify a real build where a
+Docker daemon is available.

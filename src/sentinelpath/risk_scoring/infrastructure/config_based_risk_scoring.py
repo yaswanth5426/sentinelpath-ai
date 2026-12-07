@@ -2,22 +2,20 @@
 risk_scoring.infrastructure.config_based_risk_scoring
 ==========================================================
 
-RiskScoringPort'un MVP implementasyonu. Iki veri kaynagi kullanir:
+MVP implementation of RiskScoringPort. It uses two data sources:
 
-1. `asset_criticality_map`: host_id -> kritiklik (0.0-1.0). Kurumun
-   KENDI varlik envanterinden gelmesi beklenir (MVP'de constructor'a
-   dogrudan dict olarak verilir; JSON dosyasindan yuklemek icin
-   `load_asset_criticality_from_json()` yardimci fonksiyonu kullanilabilir).
+1. `asset_criticality_map`: host_id -> criticality (0.0-1.0), expected to
+   come from the organization's own asset inventory. For the MVP, pass a
+   dict to the constructor; `load_asset_criticality_from_json()` can load
+   one from JSON.
+2. `TECHNIQUE_SEVERITY`: MITRE technique ID -> severity (0.0-1.0).
 
-2. `TECHNIQUE_SEVERITY`: MITRE teknik ID -> siddet (0.0-1.0).
-
-DURUSTLUK NOTU: TECHNIQUE_SEVERITY degerleri resmi bir CVSS skoru
-DEGILDIR -- CVSS, CVE'lere (spesifik yazilim zafiyetlerine) atanir,
-MITRE ATT&CK tekniklerine degil (teknikler zafiyetten bagimsiz taktiksel
-davranislardir, orn. "Valid Accounts" bir CVE degildir). Bu degerler,
-alan bilgisine dayanan MAKUL varsayimlardir (Faz 6'daki RELATION_PRIORITY
-ile ayni ruhta) -- gercek CVSS entegrasyonu (spesifik exploit edilen
-zafiyetler biliniyorsa) gelecekteki bir genisletmedir.
+HONESTY NOTE: TECHNIQUE_SEVERITY values are not official CVSS scores.
+CVSS applies to CVEs (specific software vulnerabilities), not MITRE ATT&CK
+techniques (tactical behaviors independent of vulnerabilities; for example,
+"Valid Accounts" is not a CVE). These values are reasonable, domain-informed
+estimates, in the spirit of RELATION_PRIORITY in phase 6. Integration with
+actual CVSS data for known exploited vulnerabilities is a future extension.
 """
 
 from __future__ import annotations
@@ -26,9 +24,9 @@ import json
 
 from sentinelpath.core.models import BaselineProfile, PredictionResult, RiskScore
 
-# MITRE teknik ID -> siddet (0.0-1.0). Degerler, teknigin tipik olarak
-# ne kadar genis/kalici erisim sagladigina dayanir (orn. Valid Accounts,
-# tespit edilmesi en zor tekniklerden biri oldugu icin yuksek).
+# MITRE technique ID -> severity (0.0-1.0). Values reflect the typical
+# breadth and persistence of access; Valid Accounts scores highly because
+# it is among the hardest techniques to detect.
 TECHNIQUE_SEVERITY: dict[str, float] = {
     "T1021.001": 0.70,  # RDP
     "T1021.002": 0.75,  # SMB/Windows Admin Shares
@@ -36,17 +34,17 @@ TECHNIQUE_SEVERITY: dict[str, float] = {
     "T1021.004": 0.70,  # SSH
     "T1021.005": 0.60,  # VNC
     "T1021.006": 0.70,  # WinRM
-    "T1078": 0.80,  # Valid Accounts -- tespiti en zor, en genis erisim
-    # Faz B / ADR 0015: T1046 bir KESIF (precursor) teknigidir, dogrudan
-    # bir varligi ele gecirmez -- bu yuzden T1021 ailesinden daha dusuk.
-    # Ayni "Discovery = daha erken, daha zayif" mantigi RELATION_PRIORS'ta
-    # da (weighted_markov_model.py) tutarli sekilde uygulanmistir.
+    "T1078": 0.80,  # Valid Accounts -- among the hardest to detect, with broad access
+    # Phase B / ADR 0015: T1046 is a Discovery (precursor) technique; it does not directly
+# it does not directly compromise an asset, so its severity is lower than T1021.
+# The same "Discovery = earlier, weaker" rationale is applied in RELATION_PRIORS.
+    # (weighted_markov_model.py) for consistency.
     "T1046": 0.40,       # Network Service Discovery
 }
 
 
 def load_asset_criticality_from_json(path: str) -> dict[str, float]:
-    """Basit bir JSON dosyasindan {host_id: criticality} eslemesini yukler.
+    """Load a {host_id: criticality} mapping from a simple JSON file.
     Format: {"10.0.0.10": 0.9, "10.0.0.20": 0.7}
     """
 
@@ -56,9 +54,9 @@ def load_asset_criticality_from_json(path: str) -> dict[str, float]:
 
 
 class ConfigBasedRiskScoring:
-    """RiskScoringPort'u statik konfigurasyon tabanli kritiklik/siddet
-    eslemeleriyle karsilayan adapter. `domain.ports.RiskScoringPort`'tan
-    miras ALMAZ (Protocol, yapisal tiplemedir).
+    """Adapter implementing RiskScoringPort with static criticality and
+    severity mappings. It does not inherit from `domain.ports.RiskScoringPort`;
+    Protocol uses structural typing.
     """
 
     def __init__(
@@ -69,9 +67,9 @@ class ConfigBasedRiskScoring:
         default_technique_severity: float | None = None,
     ) -> None:
         if default_asset_criticality is None or default_technique_severity is None:
-            # Lazy import: RuleBasedFeatureExtractor'daki (Faz 3) ayni
-            # prensip -- acik parametrelerle testte pydantic-settings
-            # kurulu olmasi gerekmesin.
+            # Lazy import, following the same principle as
+            # RuleBasedFeatureExtractor (phase 3): explicit test parameters
+            # should not require pydantic-settings to be installed.
             from sentinelpath.config.settings import get_settings
 
             settings = get_settings()
@@ -108,11 +106,10 @@ class ConfigBasedRiskScoring:
 
         risk_scores: list[RiskScore] = []
         for tp in prediction.predictions:
-            # Risk skoru, SALDIRGANIN ULASACAGI hedefin ("bu asset ne
-            # kadar kritik") kritikligini yansitmalidir -- bu yuzden
-            # prediction.target_node (zaten ele gecirilmis kaynak host)
-            # DEGIL, yolun SON node'u (henuz ele gecirilmemis hedef)
-            # kullanilir.
+            # The risk score should reflect the criticality of the target
+            # the attacker could reach ("how critical is this asset?"). Use
+            # the final path node (the not-yet-compromised target), not
+            # prediction.target_node (the already-compromised source host).
             destination = tp.contributing_path.path_nodes[-1]
 
             criticality = self.asset_criticality(destination)

@@ -1,8 +1,8 @@
-"""
-tests.test_networkx_attack_path_engine
-=========================================
+"""tests.test_networkx_attack_path_engine
+========================================
 
-networkx bu ortamda kurulu oldugu icin canli calistirilabiliyor.
+NetworkX is installed in this environment, so these tests run against the
+live implementation.
 """
 
 from __future__ import annotations
@@ -104,8 +104,8 @@ def test_max_hops_limits_path_depth() -> None:
 
 
 def test_dominant_edge_prefers_lateral_movement_over_network_reachable() -> None:
-    """Ayni host cifti arasinda HEM lateral movement HEM genel baglanti
-    varsa, hop_relations lateral movement'i secmeli (bkz. RELATION_PRIORITY)."""
+    """When a host pair has both lateral movement and a general connection,
+    the lateral movement edge must be selected as dominant."""
 
     engine = NetworkXAttackPathEngine()
     edges = [
@@ -156,18 +156,17 @@ def test_is_reachable_false_for_unknown_nodes() -> None:
 
 
 def test_no_cycles_in_candidate_paths() -> None:
-    """all_simple_paths dogasi geregi cevrimleri (cycle) tekrar
-    ziyaret ETMEZ -- bu, sonsuz dongu riskini onler."""
+    """all_simple_paths avoids revisiting cycles, preventing infinite loops."""
 
     engine = NetworkXAttackPathEngine()
     edges = [
         GraphEdge(source_node="a", target_node="b", relation=RelationType.NETWORK_REACHABLE),
         GraphEdge(
             source_node="b", target_node="a", relation=RelationType.NETWORK_REACHABLE
-        ),  # dongu
+        ),  # cycle
     ]
     snapshot = _snapshot(edges)
 
     candidates = engine.find_candidate_paths(snapshot, "a", max_hops=4)
     for c in candidates:
-        assert len(c.path_nodes) == len(set(c.path_nodes))  # tekrar node yok
+        assert len(c.path_nodes) == len(set(c.path_nodes))  # no repeated nodes

@@ -1,195 +1,162 @@
-# SentinelPath AI — Mimari Dokumantasyonu
+# SentinelPath AI — Architecture
 
-> Bu dosya her fazin sonunda guncellenir. Amac, projeye sonradan katilan
-> birinin (veya gelecekteki sizin) "neden boyle yapilmis?" sorusuna kod
-> okumadan cevap bulabilmesidir.
+> This document is updated at the end of each phase. It explains why the
+> project is structured as it is, without requiring readers to inspect the code.
 
-## 1. Tasarim Felsefesi
+## 1. Design Philosophy
 
-SentinelPath AI, **Hexagonal Architecture (Ports & Adapters)** ile
-**pipeline veri akisini** birlestiren bir hibrit mimari kullanir:
+SentinelPath AI combines **Hexagonal Architecture (Ports & Adapters)** with a
+**pipeline data flow**:
 
-- Disaridan bakildiginda sistem bir **pipeline** gibi calisir: veri
-  Collector'dan Reporting'e dogru sirali asamalardan gecer.
-- Icerden bakildiginda her asama, somut implementasyonuna degil, soyut bir
-  **port** (Python `typing.Protocol`) arayuzune bagimlidir.
+- From the outside, the system runs as a pipeline: data passes through ordered
+  stages from Collector to Reporting.
+- Internally, each stage depends on an abstract **port** (a Python
+  `typing.Protocol`) rather than a concrete implementation.
 
-### Neden bu hibrit, neden saf pipeline degil?
+### Why this hybrid instead of a plain pipeline?
 
-Sıradan bir script dizisi (`collector.py` → `graph.py` → `predict.py`,
-hepsi birbirine sıkı bagimli) hizli bir MVP verir ama iki yerde tikanir:
+A tightly coupled sequence of scripts (`collector.py` → `graph.py` →
+`predict.py`) makes a quick MVP, but creates two problems:
 
-1. Faz 6'da Random Forest'tan GNN'e gecerken tum pipeline'i bozarsiniz.
-2. Unit test yazmak neredeyse imkansiz hale gelir, cunku her modul bir
-   oncekinin somut ciktisina bagimlidir.
+1. Replacing Random Forest with a GNN in Phase 6 would require changing the
+   entire pipeline.
+2. Unit tests become difficult because each module depends on the previous
+   module's concrete output.
 
-Ports & Adapters bu iki sorunu da yapisal olarak cozer: bir katmanin
-implementasyonu degistiginde, onu KULLANAN katmanlar hicbir degisiklige
-ugramaz (sadece port sozlesmesi karsilaniyor olmali).
+Ports & Adapters address both problems structurally. An implementation can
+change without changing its consumers, as long as it still satisfies the port.
 
-## 2. Ust Seviye Veri Akisi
+## 2. High-Level Data Flow
 
 ```
-┌──────────────┐
-│ Data Sources │  (topology.json, sysmon-like events, auth logs, historical paths)
-└──────┬───────┘
-       │
-       ▼
-┌──────────────┐     Sorumluluk: I/O + normalizasyon
-│  Collector   │     "Ham veriyi standart ic formata cevir"
-└──────┬───────┘
-       │  NormalizedEvent[]
-       ▼
-┌────────────────────┐  Sorumluluk: domain sinyali cikarma
-│ Feature Extractor   │  "Bu event'ler neyi ifade ediyor?"
-└──────┬───────────────┘  (frekans, MITRE tag, off-hours orani...)
-       │  HostFeatureVector
-       ▼
-┌──────────────┐     Sorumluluk: yapisal iliski modeli
-│ Graph Builder │     Host/User node'lari + tipli edge'ler (NetworkX DiGraph)
-└──────┬────────┘
-       │  AttackGraphSnapshot
-       │◄──────────────────────────────┐
-       ▼                               │ (periyodik, async guncelleme)
-┌────────────────────────┐             │
-│ Baseline Behavior Eng.  │─────────────┘
-└──────┬───────────────────┘  "Normal ne demek?" → node/edge confidence
-       │  BaselineProfile
-       ▼
-┌─────────────────────┐  Sorumluluk: DETERMINISTIK graf akil yurutme
-│ Attack Path Engine   │  "Graf yapisina gore yapisal olarak mumkun
-└──────┬────────────────┘   sonraki adimlar hangileri?" (ML DEGIL)
-       │  CandidatePath[]
-       ▼
-┌───────────────────┐   Sorumluluk: OLASILIKSAL tahmin
-│ Prediction Model   │   "Bu adaylardan hangisi ne olasilikla gerceklesir?"
-└──────┬───────────────┘  (Faz 6 — model secimi ADR'de gerekcelendirilecek)
-       │  PredictionResult
-       ▼
-┌───────────────┐
-│ Risk Scoring  │  probability × asset_criticality × technique_severity
-└──────┬─────────┘
-       │  RiskScore[]
-       ▼
-┌───────────────────────┐
-│ Recommendation Engine │  technique → MITRE mitigation mapping (rule-based, MVP)
-└──────┬──────────────────┘
-       │  Recommendation[]
-       ▼
-┌──────────────┐
-│  Reporting   │  JSON / ATT&CK Navigator layer / FastAPI response
-└──────────────┘
+Data Sources (topology.json, Sysmon-like events, auth logs, historical paths)
+    ↓
+Collector — I/O and normalization; converts raw data to a standard format
+    ↓ NormalizedEvent[]
+Feature Extractor — derives domain signals (frequency, MITRE tags, off-hours rate)
+    ↓ HostFeatureVector
+Graph Builder — models structural relationships as typed host/user edges
+    ↓ AttackGraphSnapshot
+Baseline Behavior Engine — periodically updates node/edge confidence
+    ↓ BaselineProfile
+Attack Path Engine — deterministic graph reasoning; finds structurally possible paths
+    ↓ CandidatePath[]
+Prediction Model — probabilistic ranking of candidate paths
+    ↓ PredictionResult
+Risk Scoring — probability × asset_criticality × technique_severity
+    ↓ RiskScore[]
+Recommendation Engine — rule-based technique-to-MITRE mitigation mapping
+    ↓ Recommendation[]
+Reporting — JSON, ATT&CK Navigator layer, and FastAPI response
 ```
 
-### Iki farkli zaman dongusu
+### Two different time loops
 
-`Graph Builder ↔ Baseline Behavior Engine` arasindaki cift yonlu ok
-kasitlidir. Sistemde iki ayri zaman dongusu vardir:
+The two-way relationship between Graph Builder and Baseline Behavior Engine is
+intentional. The system has two time loops:
 
-- **Senkron/istek-bagli:** Bir tahmin istendiginde Collector'dan
-  Reporting'e kadar tek seferlik akis.
-- **Asenkron/batch:** Baseline, yeni event'ler biriktikce periyodik olarak
-  yeniden hesaplanmalidir — aksi halde "normal" tanimi donar ve zamanla
-  anlamsizlasir (concept drift).
+- **Synchronous/request-driven:** A one-time flow from Collector through
+  Reporting when a prediction is requested.
+- **Asynchronous/batch:** Baselines are recomputed periodically as events
+  accumulate. Otherwise, the definition of "normal" becomes stale over time
+  (concept drift).
 
-Bu ikisini ayni modulde karistirmak, "tahmin istegi neden 40 saniye
-suruyor" gibi performans hatalarina yol acar. Bu ayrim Faz 5'te
-(Baseline Behaviour) somutlasacaktir.
+Mixing these loops in one module can cause performance problems, such as a
+prediction request taking 40 seconds. Phase 5 (Baseline Behavior) implements
+this separation.
 
-## 3. Katman Gerekceleri
+## 3. Layer Responsibilities
 
-### Collector vs Feature Extraction — neden ayri?
+### Collector and Feature Extraction
 
-Ikisinin **degisme nedeni farklidir**: Collector, veri formati
-degistiginde degisir (Sysmon yerine Zeek log okumaya gecince). Feature
-Extraction, domain mantigi degistiginde degisir (yeni bir davranissal
-sinyal eklendiginde). Single Responsibility Principle'in pratik testi:
-"Bu dosyayi hangi sebeple degistiririm?" sorusuna birden fazla cevap
-varsa, o dosya ikiye bolunmelidir.
+They change for different reasons. Collector changes when the input format
+changes (for example, replacing Sysmon with Zeek logs). Feature Extraction
+changes when domain logic changes (for example, adding a behavioral signal).
+The practical Single Responsibility Principle test is: "For what reasons
+would I change this file?" If there is more than one answer, split the file.
 
-### Graph Builder: NetworkX secimi
+### Graph Builder: NetworkX
 
-Bkz. [`docs/adr/0001-networkx-over-neo4j.md`](docs/adr/0001-networkx-over-neo4j.md).
+See [ADR 0001](docs/adr/0001-networkx-over-neo4j.md).
 
-### Attack Path Engine vs Prediction Model — projenin en onemli ayrimi
+### Attack Path Engine and Prediction Model
 
-Bkz. [`docs/adr/0002-deterministic-vs-probabilistic-split.md`](docs/adr/0002-deterministic-vs-probabilistic-split.md).
+This is the project's most important distinction. See [ADR
+0002](docs/adr/0002-deterministic-vs-probabilistic-split.md).
 
-### Risk Scoring vs Prediction Model — neden ayri?
+### Risk Scoring and Prediction Model
 
-Prediction Model'in ciktisi objektif bir istatistiktir (olasilik). Risk
-Scoring ise **kurum-spesifik bir deger yargisi** icerir (bu host ne kadar
-kritik?). Ayrilmazsa, modeli yeniden egitmeden risk formulunu
-degistiremezsiniz.
+The Prediction Model produces an objective statistic (probability). Risk
+Scoring adds an organization-specific judgment (how critical is this host?).
+Keeping them separate allows the risk formula to change without retraining the
+model.
 
-## 4. Ic Mimari: Her Modulun Klasor Yapisi
+## 4. Internal Module Structure
 
 ```
 <module_name>/
 ├── domain/
-│   └── ports.py          ← soyut arayuz (Protocol)
+│   └── ports.py          ← abstract interface (Protocol)
 ├── application/
-│   └── <use_case>.py     ← is akisi, SADECE port'u bilir
+│   └── <use_case>.py     ← workflow; depends only on ports
 └── infrastructure/
-    └── <adapter>.py      ← somut implementasyon(lar)
+    └── <adapter>.py      ← concrete implementation(s)
 ```
 
-**Neden bu kadar katman?** Model/adapter secimi bir kere yapilip
-bitmeyecek (orn. Prediction Model'de Faz 6'da coklu model
-karsilastirmasi var). `application/` katmanindaki use-case kodu SADECE
-`domain/ports.py`'deki Protocol'u bilir; hangi somut adapter'in calistigi
-bir config/dependency-injection meselesidir. Bu ayni zamanda unit
-testlerde sahte (fake/mock) adapter kullanmayi kolaylastirir.
+**Why so many layers?** Model and adapter choices will evolve (for example,
+Phase 6 compares multiple Prediction Models). Use-case code in `application/`
+depends only on the Protocol in `domain/ports.py`; configuration or dependency
+injection selects the concrete adapter. This also makes fake or mock adapters
+easy to use in unit tests.
 
-## 5. Paylasilan Domain Modelleri
+## 5. Shared Domain Models
 
-Tum katmanlar arasindaki veri sozlesmeleri `src/sentinelpath/core/models.py`
-icinde tanimlidir. Bu dosya, pipeline'daki her asamanin girdi/ciktisini
-tek bir yerden gorebilmenizi saglar — kod okumaya buradan baslamak
-onerilir.
+Data contracts shared across layers are defined in
+`src/sentinelpath/core/models.py`. This file provides one place to inspect the
+inputs and outputs of every pipeline stage and is a good starting point for
+reading the code.
 
-## 6. Teknoloji Secimleri Ozeti
+## 6. Technology Choices
 
-| Katman | Teknoloji | Gerekce |
+| Layer | Technology | Rationale |
 |---|---|---|
 | Graph | NetworkX | ADR 0001 |
-| Config | pydantic-settings | Tip-guvenli, "fail fast" |
-| Logging | structlog (JSON) | SIEM entegrasyonuna hazir, izlenebilir |
-| API (Faz 2+) | FastAPI | Async destegi, otomatik OpenAPI semasi |
-| Test | pytest | Protocol tabanli mimariyle dogal uyum (fake adapter'lar kolay) |
+| Config | pydantic-settings | Type-safe, fail-fast validation |
+| Logging | structlog (JSON) | Traceable and ready for SIEM integration |
+| API (Phase 2+) | FastAPI | Async support and automatic OpenAPI schema |
+| Tests | pytest | Fits the Protocol-based architecture; fake adapters are easy |
 
-## 7. Faz Haritasi
+## 7. Phase Map
 
-Bkz. [README.md](README.md#faz-haritasi).
+See the [phase map in README.md](README.md#phase-map).
 
 ## 8. Architecture Decision Records (ADR)
 
-- [ADR 0001 — NetworkX vs Neo4j](docs/adr/0001-networkx-over-neo4j.md)
-- [ADR 0002 — Deterministik/Olasiliksal Ayrim](docs/adr/0002-deterministic-vs-probabilistic-split.md)
-- [ADR 0003 — Saf ceviri mantigi vs framework I/O ayrimi](docs/adr/0003-pure-translation-vs-framework-io-split.md)
-- [ADR 0004 — FeatureExtractorPort'a acik zaman penceresi eklenmesi](docs/adr/0004-explicit-feature-window.md)
-- [ADR 0005 — GraphBuilderPort.build()'a events parametresi eklenmesi](docs/adr/0005-graph-builder-events-parameter.md)
-- [ADR 0006 — BaselineBehaviorPort.recompute()'un ham event+pencere almasi](docs/adr/0006-baseline-events-and-window.md)
-- [ADR 0007 — GraphEdge'e mitre_technique_ids eklenmesi](docs/adr/0007-graph-edge-technique-ids.md)
-- [ADR 0008 — CandidatePath'e hop-bazli yapilandirilmis veri eklenmesi](docs/adr/0008-candidate-path-hop-data.md)
-- [ADR 0009 — MVP Prediction Model secimi (Agirlikli Markov)](docs/adr/0009-prediction-model-selection.md)
-- [ADR 0010 — RiskScore'a baseline_confidence eklenmesi (ayri baglam olarak)](docs/adr/0010-risk-score-baseline-confidence.md)
-- [ADR 0011 — Dashboard teknoloji secimi (FastAPI + statik HTML/JS)](docs/adr/0011-dashboard-tech-stack.md)
-- [ADR 0012 — Deployment yigin secimleri (Docker, docker-compose, CI)](docs/adr/0012-deployment-tech-stack.md)
+- [ADR 0001 — NetworkX vs. Neo4j](docs/adr/0001-networkx-over-neo4j.md)
+- [ADR 0002 — Deterministic and probabilistic split](docs/adr/0002-deterministic-vs-probabilistic-split.md)
+- [ADR 0003 — Pure translation and framework I/O split](docs/adr/0003-pure-translation-vs-framework-io-split.md)
+- [ADR 0004 — Explicit feature window](docs/adr/0004-explicit-feature-window.md)
+- [ADR 0005 — Events parameter for graph builder](docs/adr/0005-graph-builder-events-parameter.md)
+- [ADR 0006 — Baseline events and window](docs/adr/0006-baseline-events-and-window.md)
+- [ADR 0007 — Graph edge technique IDs](docs/adr/0007-graph-edge-technique-ids.md)
+- [ADR 0008 — Candidate path hop data](docs/adr/0008-candidate-path-hop-data.md)
+- [ADR 0009 — MVP prediction model selection](docs/adr/0009-prediction-model-selection.md)
+- [ADR 0010 — Baseline confidence context](docs/adr/0010-risk-score-baseline-confidence.md)
+- [ADR 0011 — Dashboard technology](docs/adr/0011-dashboard-tech-stack.md)
+- [ADR 0012 — Deployment stack](docs/adr/0012-deployment-tech-stack.md)
 
-Yeni bir mimari karar alindiginda, bu listeye yeni bir ADR eklenmelidir.
+Add a new ADR to this list whenever an architectural decision is made.
 
-## 9. Faz 2 Notu: Collector Implementasyon Deseni
+## 9. Phase 2: Collector Implementation Pattern
 
-`PcapFileCollector` ile baslayan desen, bundan sonraki her framework-bagimli
-Collector adaptoru (orn. gelecekteki bir Sysmon/Zeek parser) icin referans
-alinmalidir:
+The pattern established by `PcapFileCollector` should guide future
+framework-dependent Collector adapters (such as a Sysmon or Zeek parser):
 
 ```
-<adapter>.py          ← dis kutuphaneyi import eden TEK dosya (ince I/O)
-<format>_record.py    ← framework-bagimsiz ara veri tipi
-<format>_translation.py  ← saf fonksiyon: ara tip -> NormalizedEvent (test edilebilir)
+<adapter>.py             ← only file importing the external library (thin I/O)
+<format>_record.py        ← framework-independent intermediate data type
+<format>_translation.py   ← pure, testable conversion to NormalizedEvent
 ```
 
-Gerekce ve bu deseni ne zaman uygulayip ne zaman uygulamamak gerektigi
-icin bkz. [ADR 0003](docs/adr/0003-pure-translation-vs-framework-io-split.md).
+See [ADR 0003](docs/adr/0003-pure-translation-vs-framework-io-split.md) for
+the rationale and guidance on when to use this pattern.

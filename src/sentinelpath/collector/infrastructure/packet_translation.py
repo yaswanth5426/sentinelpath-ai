@@ -2,16 +2,15 @@
 collector.infrastructure.packet_translation
 ==============================================
 
-Bu dosya BILEREK scapy import ETMEZ. Sozlesme: bu modul yalnizca stdlib
-ve sentinelpath.core.models'e bagimli olabilir. Bu kural bozulursa, bu
-dosyanin var olma amaci (Scapy'siz test edilebilirlik) ortadan kalkar.
+This module intentionally does not import Scapy. It may depend only on the
+standard library and sentinelpath.core.models. Breaking this rule would remove
+the reason this module exists: testability without Scapy.
 
-Port -> MITRE ATT&CK teknigi eslemesi, MITRE'nin kendi kamuya acik ATT&CK
-veri tabanindaki T1021 (Remote Services) alt-tekniklerine dayanir. Bu bir
-saldiri rehberi degildir -- tam tersine, savunma amacli bir attack graph
-aracinin, gozlemlenen bir aga-baglanti turunu HANGI bilinen tekniğe
-karsilik geldigini etiketlemesidir (network defenders'in zaten bildigi,
-"port 3389 = RDP" seviyesinde genel bilgi).
+Port-to-MITRE ATT&CK technique mappings use the T1021 (Remote Services)
+sub-techniques in MITRE's public ATT&CK dataset. This is not an attack guide;
+it labels which known technique corresponds to an observed network connection
+type in a defensive attack-graph tool (general information such as "port 3389
+= RDP" that network defenders already know).
 """
 
 from __future__ import annotations
@@ -24,7 +23,7 @@ from sentinelpath.collector.infrastructure.packet_record import (
 )
 from sentinelpath.core.models import EventSource, NormalizedEvent
 
-# service_name, MITRE T1021 alt-teknik ID'si
+# service_name, MITRE T1021 sub-technique ID
 PORT_TO_TECHNIQUE: dict[int, tuple[str, str]] = {
     22: ("ssh", "T1021.004"),
     135: ("dcom", "T1021.003"),
@@ -37,9 +36,9 @@ PORT_TO_TECHNIQUE: dict[int, tuple[str, str]] = {
 
 
 def _deterministic_event_id(record: PacketRecord) -> str:
-    """Ayni pcap dosyasi birden fazla kez okunsa bile ayni event_id'lerin
-    uretilmesini saglar (idempotency). Bu, Faz 5'te baseline hesaplamasi
-    ayni veriyi iki kez saymasin diye onemlidir.
+    """Return the same event IDs when the same pcap file is read more than
+    once (idempotency). This prevents baseline computation from counting the
+    same data twice in Phase 5.
     """
 
     raw = (
@@ -50,12 +49,13 @@ def _deterministic_event_id(record: PacketRecord) -> str:
 
 
 def translate_packet(record: PacketRecord) -> NormalizedEvent | None:
-    """Tek bir PacketRecord'u NormalizedEvent'e cevirir.
+    """Convert one PacketRecord to a NormalizedEvent.
 
-    Asagidaki durumlarda None doner (event uretilmez):
-      - Protokol TCP/UDP disinda ise (Faz 2 kapsami baglanti-yonelimli
-        trafikle sinirli; ICMP vb. gelecekte ele alinabilir).
-      - Kaynak ve hedef IP ayniysa (loopback/self-trafik, sinyal degeri yok).
+    Return None (no event is produced) when:
+      - The protocol is not TCP/UDP (Phase 2 covers connection-oriented
+        traffic; ICMP and others may be handled later).
+      - Source and destination IPs are identical (loopback/self-traffic has no
+        signal value).
     """
 
     if record.protocol not in (TransportProtocol.TCP, TransportProtocol.UDP):
@@ -79,7 +79,7 @@ def translate_packet(record: PacketRecord) -> NormalizedEvent | None:
         source=EventSource.NETWORK,
         source_host=record.src_ip,
         target_host=record.dst_ip,
-        user=None,  # ham ag trafiginde kullanici bilgisi yoktur (bkz. AUTH kaynagi, ileride)
+        user=None,  # Raw network traffic has no user information (see future AUTH source).
         raw_action=raw_action,
         mitre_technique_id=technique_id,
         metadata={
@@ -91,8 +91,8 @@ def translate_packet(record: PacketRecord) -> NormalizedEvent | None:
 
 
 def translate_packets(records: list[PacketRecord]) -> list[NormalizedEvent]:
-    """Bir PacketRecord listesini NormalizedEvent listesine cevirir,
-    None donenleri (ilgisiz paketleri) filtreler.
+    """Convert a PacketRecord list to NormalizedEvent values, filtering out
+    None results (irrelevant packets).
     """
 
     events: list[NormalizedEvent] = []

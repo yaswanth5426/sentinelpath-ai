@@ -1,11 +1,9 @@
-"""
-tests.test_pipeline_orchestrator
+"""tests.test_pipeline_orchestrator
 ===================================
 
-Bu testler PipelineOrchestrator'i UCTAN UCA test eder -- framework
-bagimliligi olmadigi icin (bkz. ADR 0011) bu sandbox'ta TAM olarak
-calisir. Senaryo, scripts/demo_end_to_end.py ile aynidir (tutarlilik
-icin).
+These tests exercise PipelineOrchestrator end to end. Because it has no
+framework dependency (see ADR 0011), it can run fully in this environment.
+The scenario matches scripts/demo_end_to_end.py for consistency.
 """
 
 from __future__ import annotations
@@ -125,8 +123,8 @@ def test_full_pipeline_produces_recommendations() -> None:
 
 
 def test_isolated_start_node_yields_empty_report_not_crash() -> None:
-    """Faz 6'nin predict([]) ValueError firlattigi durum -- orchestrator
-    bunu YAKALAMALI, cokmemelidir (bkz. _predict_safely)."""
+    """When phase 6 predict([]) raises ValueError, the orchestrator handles
+    the empty candidate list and returns a safe result."""
 
     orchestrator = PipelineOrchestrator()
     events = _build_events()
@@ -134,7 +132,7 @@ def test_isolated_start_node_yields_empty_report_not_crash() -> None:
     report = orchestrator.run(
         events=events,
         known_hosts=ALL_HOSTS,
-        start_node="10.0.0.99",  # graf'ta olmayan bir host
+        start_node="10.0.0.99",  # Host not present in the graph
         feature_window_start=WINDOW_START,
         feature_window_end=WINDOW_END,
         baseline_window_start=BASELINE_START,
@@ -170,15 +168,15 @@ def test_orchestrator_output_is_json_serializable() -> None:
 
 
 def test_custom_config_affects_business_hours_classification() -> None:
-    """business_hours_start/end degistirilirse, ayni event'ler farkli
-    off_hours_activity_ratio uretmelidir -- config'in gercekten
-    feature extractor'a ulasti dogrulanir."""
+    """Changing business_hours_start/end should produce a different
+    off_hours_activity_ratio for the same events, confirming config reaches
+    the feature extractor."""
 
     events = _build_events()
 
     default_orchestrator = PipelineOrchestrator()
     wide_hours_orchestrator = PipelineOrchestrator(
-        PipelineConfig(business_hours_start=0, business_hours_end=24)  # her saat "is saati"
+        PipelineConfig(business_hours_start=0, business_hours_end=24)  # all hours are treated as business hours
     )
 
     default_report = default_orchestrator.run(
@@ -200,7 +198,7 @@ def test_custom_config_affects_business_hours_classification() -> None:
         baseline_window_end=WINDOW_END,
     )
 
-    # Ikisi de gecerli rapor uretmeli (config gercekten kullanildigi
-    # icin CRASH ETMEMELI); iceriklerini tam karsilastirmak yerine
-    # sadece ikisinin de basariyla calistigini dogruluyoruz.
+    # Both should produce valid reports (and not crash), confirming that
+    # config is used. Check successful execution rather than comparing all
+    # report contents.
     assert default_report.target_node == wide_hours_report.target_node == ATTACKER

@@ -14,7 +14,7 @@ htmlcov/
 .coverage
 tests/
 
-# --- Gelistirme/dokumantasyon (image'a gerekmez) ---
+# --- Development/documentation (not needed in the image) ---
 docs/
 ARCHITECTURE.md
 examples/

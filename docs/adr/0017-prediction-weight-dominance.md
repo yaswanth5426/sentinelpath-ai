@@ -1,97 +1,75 @@
-# ADR 0017: Prediction Model'de Ham Ağırlık Baskınlığı — Kısmi Düzeltme, Tam Çözüm Tasarlandı
+# ADR 0017: Raw Edge-Weight Dominance in Prediction
 
-**Durum:** Kısmen uygulandı (bkz. "Karar" bölümü) — tam çözüm henüz kod
-haline getirilmedi, sadece tasarlandı.
-**Bağlam:** SentinelBench (bkz. `benchmark/` modülü, `LEAKAGE_PREVENTION.md`)
-ile `WeightedMarkovPredictionModel`'i rastgele ve "en bağlantılı hedef"
-baseline'larına karşı, gerçek `C17693` senaryosunda (redteam.txt'ten
-doğrulanmış saldırgan, 24 saatlik gerçek LANL penceresi) test ederken
-bulundu.
+**Status:** Partially implemented; full solution is designed but not implemented
+**Context:** SentinelBench evaluation of `WeightedMarkovPredictionModel` on the real 24-hour C17693 LANL scenario
 
-## Bulgu — gerçek sayılarla kanıtlanmış bir zayıflık
+## Finding
 
-İlk çalıştırmada, `weighted_markov_v1` modeli **her iki basit
-baseline'dan da kötü** çıktı (MRR `0.005`, `random_baseline_v1`'in
-`0.029`'unun altında). Kök sebep araştırıldı:
+The initial `weighted_markov_v1` result had an MRR of 0.005, below the random
+baseline's 0.029. All ten known red-team targets ranked between 247 and 257 out
+of 343 candidates. Their `authenticates_to` edges generally had weight 1, while
+high-volume `observed_lateral_movement` candidates had weights such as 496,
+354, and 67. Graph Builder uses the raw event count as edge weight, and the
+Prediction Model multiplied by that value without a bound.
 
-- 10 gerçek redteam hedefinin **tamamı**, modelin sıralamasında
-  343 adayın **en altına** (`247`-`257`. sıra) düşmüştü.
-- Bu 10 hedefin tamamı `authenticates_to` ilişkisiyle, ağırlık
-  neredeyse hep `1.0` (nadir, tek seferlik gerçek kimlik doğrulama
-  olayları).
-- En üstteki adaylar `observed_lateral_movement` ilişkisiyle, ağırlık
-  `496`, `354`, `67` gibi (yüksek hacimli, muhtemelen meşru/rutin
-  trafik).
-- Kök sebep koddan doğrulandı: `Graph Builder`'da `weight = float(count)`
-  (ham gözlemlenen event sayısı), `Prediction Model`'de bu değer
-  **doğrudan** çarpana giriyor (`score *= weight * prior`) — hiçbir
-  üst sınır yok.
+## Decision 1: Compress Weights with `log1p`
 
-Bu, dıştan gelen bir uzman incelemesinin (bu konuşmada daha önce
-paylaşılan, "connection frequency != attack probability" uyarısı)
-**gerçek veriyle, somut sayılarla doğrulanmış** hali.
+`WeightedMarkovPredictionModel.predict()` now applies `math.log1p(weight)`
+before using an edge weight. This preserves the ordering of evidence while
+limiting unbounded growth. The ratio between weights 1 and 496 fell from 744
+to about 13. Existing tests did not depend on integer weights.
 
-## Karar 1 — Uygulandı: `log1p` ile ağırlık sıkıştırma
+This change alone did not improve the known targets' ranks. The top 246
+candidates were still dominated by lateral-movement edges, so the issue is a
+systematic category imbalance rather than a single extreme value.
 
-`WeightedMarkovPredictionModel.predict()`'te, ham ağırlık kullanılmadan
-önce `math.log1p(weight)` ile sıkıştırılır. Bu, sıralamayı KORUR (daha
-fazla gözlem hâlâ daha güçlü kanıttır) ama açık uçlu büyümeyi sınırlar.
+## Rejected Approach
 
-**Ölçülen etki:** `authenticates_to` (weight=1) ile `observed_lateral_movement`
-(weight=496) arasındaki oran, `744` kattan `~13` kata düştü.
+Manually changing `RELATION_PRIORS` to improve this one scenario was rejected.
+Tuning a constant to a known evaluation result would be parameter-tuning
+leakage as described in `LEAKAGE_PREVENTION.md`.
 
-**Test sonucu:** Mevcut 159 test hâlâ geçiyor (hiçbiri tam sayı ağırlık
-varsayımına dayanmıyormuş).
+## Designed Follow-Up: Local Markov Normalization
 
-**DÜRÜST SONUÇ — bu YETERSIZ kaldı:** Aynı gerçek senaryoda tekrar
-çalıştırıldığında, 10 gerçek hedefin sıralaması **hiç değişmedi**
-(hâlâ `247`-`257`. sırada). Teşhis: üst sıralardaki 246 adayın
-**%64.6'sı** `observed_lateral_movement` tipi — sorun tek bir aşırı
-değer değil, **sistematik bir kategori üstünlüğü.** `log1p` bunu
-çözemez, çünkü orta-düzey `lateral_movement` kanıtları bile (örn.
-weight=38), sıkıştırılmış haliyle bile tek bir `authenticates_to`
-kanıtını hâlâ ~8 kat geçiyor.
+A proper transition probability should normalize each edge by the total
+outgoing weight for its source node and relation type. For example, a weight of
+496 among 1,000 lateral-movement edges represents 49.6%, while a weight of 1
+among 10 authentication edges represents 10%. These comparable proportions
+could replace raw edge counts.
 
-## Bilinçli olarak REDDEDİLEN bir "kolay" çözüm
+This requires adding the relevant outgoing total to each hop in `CandidatePath`,
+calculating it in Attack Path Engine, and using it in
+`WeightedMarkovPredictionModel`. This work has not been implemented.
 
-`RELATION_PRIORS` tablosundaki `AUTHENTICATES_TO`/`OBSERVED_LATERAL_MOVEMENT`
-değerlerini, bu **belirli** senaryonun sonucunu iyileştirecek şekilde
-elle ayarlamak düşünüldü ve **reddedildi.** Bu, `LEAKAGE_PREVENTION.md`
-Kategori 2'nin (parametre-ayarlama sızıntısı) birebir tanımına girerdi
-— tek bir gözlemlenen sonuca göre bir sabiti ayarlamak, o sonuca göre
-"iyi görünmek" olur, genellenebilir bir düzeltme değil.
+## Known Limitation
 
-## Karar 2 — Tasarlandı, henüz UYGULANMADI: yerel Markov normalizasyonu
+The C395 candidate appeared twice with identical probability and weight in
+`weighted_markov_v1`. This possible duplicate requires separate investigation.
 
-Modülün kendi orijinal docstring'i ("İKİNCİ DÜRÜSTLÜK NOTU") bunu zaten
-öngörmüştü: doğru bir Markov zinciri, her hop için ham sayı yerine
-**yerel geçiş olasılığı** kullanır — kaynak node'un o ilişki tipindeki
-**TOPLAM** çıkış ağırlığına bölünerek normalize edilmiş bir oran.
+## Detailed Measurement and Follow-Up Plan
 
-Örnek: `C395`'e giden `496` bağlantıyı `1000`'lik bir `lateral_movement`
-toplamına bölüp `%49.6` payına çevirmek; `C1003`'e giden `1` bağlantıyı
-`10`'luk bir `authenticates_to` toplamına bölüp `%10` payına çevirmek
-— artık ikisi de aynı ölçekte (0-1 oran), adil karşılaştırılabilir.
+Every one of the 10 known red-team targets ranked 247th-257th among 343
+candidates. Their `authenticates_to` edges usually had weight 1, while the
+highest `observed_lateral_movement` weights included 496, 354, and 67. The
+source is the raw event count (`weight = float(count)`) multiplied directly
+into the prediction score without a bound. This real-data result confirms the
+warning that connection frequency is not attack probability.
 
-**Bunun gerektirdiği (henüz yapılmadı):**
-- `CandidatePath`'e (bkz. `ADR 0008`), her hop için "kaynak node'un o
-  ilişki tipindeki toplam çıkış ağırlığı" alanının eklenmesi.
-- `Attack Path Engine`'in bu toplamı hesaplayıp `CandidatePath`'e
-  yazması — mevcut, test edilmiş yol üretme mantığına dokunmadan,
-  ek bir hesaplama katmanı olarak.
-- `WeightedMarkovPredictionModel`'in bu yeni alanı kullanacak şekilde
-  güncellenmesi.
+After `log1p`, the ratio between weight 1 and 496 fell from 744 to about 13,
+but the target ranks did not change. Of the top 246 candidates, 64.6% were
+`observed_lateral_movement`; even a moderate lateral-movement weight such as
+38 still outweighed one authentication observation by about eight times after
+compression. Thus the failure is systematic category imbalance, not one
+extreme outlier. The existing 159 tests passed because none assumed integer
+weights; the result still did not beat the random baseline.
 
-## Sonuç
+Local transition normalization remains a design only, not implemented code.
+It would divide each hop's weight by the total outgoing weight from that source
+for that relation type, producing comparable 0-1 proportions (e.g. 496/1000 =
+49.6% versus 1/10 = 10%). It requires a per-hop outgoing-total field in
+`CandidatePath`, calculated by the Attack Path Engine as an additional step,
+and consumption of that field by `WeightedMarkovPredictionModel`.
 
-Kod tabanında şu an **kısmi bir iyileştirme** (log1p) var — gerçek,
-ölçülmüş, testlerle doğrulanmış, ama **tek başına yetersiz.** Tam
-çözüm (yerel normalizasyon) tasarlandı ama kod haline getirilmedi.
-Bu ADR, ikisi arasındaki farkı gelecekteki geliştiriciler (ve gelecekteki
-biz) için açıkça ayırmak için yazıldı.
-
-## Bilinen Sınırlama
-
-`C395` adayının, `weighted_markov_v1` çıktısında **birebir aynı olasılık
-ve ağırlıkla iki kez** göründüğü gözlemlendi (mükerrer kayıt şüphesi).
-Bu, ayrı bir soruşturma gerektiriyor, bu ADR kapsamında ele alınmadı.
+One C395 candidate appeared twice with identical weight and probability in
+`weighted_markov_v1`; this suspected duplicate is a separate investigation and
+is not addressed by this ADR.

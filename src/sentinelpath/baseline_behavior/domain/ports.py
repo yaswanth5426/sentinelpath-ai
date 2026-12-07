@@ -2,27 +2,23 @@
 baseline_behavior.domain.ports
 ================================
 
-Bu katman, mimarideki EN KRITIK zamanlama karariyla iliskilidir: baseline
-hesaplama SENKRON (istek-anlik) degil, ASENKRON (periyodik/batch) olmalidir.
+This layer reflects a key scheduling decision: baseline computation should be
+ASYNCHRONOUS (periodic/batch), not synchronous with each request.
 
-Neden? Bir "normal davranis" tanimi, birkac gunluk/haftalik veriye dayanir.
-Bunu her tahmin isteginde yeniden hesaplamak hem gereksiz hesaplama
-maliyeti (compute cost) hem de gecikme (latency) demektir. Bunun yerine
-`recompute()` bir zamanlayici (scheduler) tarafindan periyodik cagrilir,
-`get_profile()` ise API istegi geldiginde onceden hesaplanmis sonucu
-hizlica dondurur.
+Why? A definition of "normal behavior" is based on days or weeks of data.
+Recomputing it for every prediction request adds unnecessary computation and
+latency. Instead, a scheduler calls `recompute()` periodically, while
+`get_profile()` quickly returns the precomputed result when an API request arrives.
 
-Bu Protocol'u kullanan use-case (application/ katmani, Faz 5) bu iki
-metodu birbirinden BAGIMSIZ tetikleyecek sekilde tasarlanacaktir.
+The Phase 5 use case (application layer) should trigger these methods
+independently.
 
-FAZ 5 REVIZYONU (bkz. docs/adr/0006-baseline-events-and-window.md)
+PHASE 5 REVISION (see docs/adr/0006-baseline-events-and-window.md)
 -----------------------------------------------------------------------
-`recompute()` imzasi `AttackGraphSnapshot` yerine ham
-`NormalizedEvent` listesi + acik pencere aliyor. Gerekce: "tipik saatler"
-ve "tipik peer'lar" kavramlari saat-duzeyinde zaman damgasina VE
-gun-sinirlarini koruyan bir veri kaynagina ihtiyac duyar -- bunlarin
-hicbiri tek bir AttackGraphSnapshot'ta mevcut degildir (bkz. ADR 0004,
-0005 ile ayni desen).
+`recompute()` accepts raw `NormalizedEvent` values and an explicit window
+instead of an `AttackGraphSnapshot`. Typical hours and peers require
+hour-level timestamps and data that preserves day boundaries; neither is
+available in a single AttackGraphSnapshot (the same pattern as ADRs 0004 and 0005).
 """
 
 from __future__ import annotations
@@ -37,17 +33,16 @@ class BaselineBehaviorPort(Protocol):
     def recompute(
         self, events: list[NormalizedEvent], window_start: datetime, window_end: datetime
     ) -> list[BaselineProfile]:
-        """Verilen zaman penceresindeki TUM event'lere gore, gorulen her
-        node icin baseline profillerini yeniden hesaplar ve ic durumu
-        gunceller. Maliyetli bir islemdir; periyodik/arka plan gorevi
-        (background job) olarak calistirilmasi beklenir.
+        """Recompute baseline profiles for all observed nodes from every
+        event in the window and update internal state. This is expensive and
+        should run periodically as a background job.
         """
         ...
 
     def get_profile(self, node_id: str) -> BaselineProfile | None:
-        """Onceden hesaplanmis, tek bir node'a ait baseline profilini
-        hizlica dondurur (senkron istek yolunda kullanilir). Henuz hicbir
-        baseline hesaplanmamissa None doner -- cagiran taraf (Attack Path
-        Engine) bunu 'yetersiz veri, dusuk guven' olarak yorumlamalidir.
+        """Quickly return the precomputed baseline profile for one node
+        (used in the synchronous request path). Return None if no baseline
+        has been computed; the caller (Attack Path Engine) should interpret
+        this as insufficient data and low confidence.
         """
         ...

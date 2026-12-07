@@ -7,15 +7,15 @@ requires-python = ">=3.11"
 license = "AGPL-3.0-or-later"
 authors = [{ name = "Furkan Ulusoy" }]
 
-# Opsiyonel gruplar (bkz. ARCHITECTURE.md) icin asagiya bakin.
+# See ARCHITECTURE.md for optional dependency groups.
 
 dependencies = [
-    "networkx>=3.2",       # Graph Builder + Attack Path Engine (Faz 4, 6)
-    "pandas>=2.2",         # Feature Extraction (Faz 3)
-    "numpy>=1.26",         # Feature Extraction, Prediction (Faz 3, 6)
-    "pydantic>=2.6",       # Domain veri dogrulama / API sozlesmeleri
-    "pydantic-settings>=2.2",  # Tip-guvenli config yonetimi
-    "structlog>=24.1",     # Yapilandirilmis (JSON) loglama
+    "networkx>=3.2",       # Graph Builder + Attack Path Engine (phases 4 and 6)
+    "pandas>=2.2",         # Feature Extraction (phase 3)
+    "numpy>=1.26",         # Feature Extraction, Prediction (phases 3 and 6)
+    "pydantic>=2.6",       # Domain validation / API contracts
+    "pydantic-settings>=2.2",  # Type-safe configuration
+    "structlog>=24.1",     # Structured (JSON) logging
 ]
 
 [project.optional-dependencies]
@@ -24,20 +24,20 @@ api = [
     "uvicorn[standard]>=0.27",
 ]
 network = [
-    "scapy>=2.5",          # Faz 2: pasif ag kesfi (opsiyonel, root/izin gerektirir)
+    "scapy>=2.5",          # Phase 2: passive network discovery (optional; requires root/permissions)
 ]
 ml = [
-    "scikit-learn>=1.4",   # Faz 6: Isolation Forest, Random Forest baseline modeller
-    "xgboost>=2.0",        # Faz 6: model karsilastirmasi
+    "scikit-learn>=1.4",   # Phase 6: Isolation Forest and Random Forest baselines
+    "xgboost>=2.0",        # Phase 6: model comparison
 ]
 gnn = [
-    "torch>=2.2",          # bkz. ADR 0009 -- ml grubundan bilerek ayri
+    "torch>=2.2",          # See ADR 0009; intentionally separate from the ml group.
 ]
 dev = [
     "pytest>=8.0",
     "pytest-cov>=4.1",
-    "ruff>=0.3",            # linting + formatting (tek arac, Black+isort+flake8 yerine)
-    "mypy>=1.9",             # statik tip kontrolu (Protocol tabanli mimari icin ozellikle degerli)
+    "ruff>=0.3",            # Linting and formatting (one tool instead of Black, isort, and flake8)
+    "mypy>=1.9",             # Static type checking, especially useful for the Protocol-based architecture
 ]
 
 [build-system]
@@ -46,7 +46,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/sentinelpath"]
-# Statik dashboard dosyalari icin bkz. ADR 0012.
+# See ADR 0012 for static dashboard files.
 
 [tool.ruff]
 line-length = 100
@@ -59,7 +59,7 @@ select = ["E", "F", "I", "UP", "B"]  # pyflakes, pycodestyle, isort, pyupgrade, 
 python_version = "3.11"
 disallow_untyped_defs = true
 warn_return_any = true
-# bkz. ARCHITECTURE.md, "Ports & Adapters" bolumu.
+# See the "Ports & Adapters" section in ARCHITECTURE.md.
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

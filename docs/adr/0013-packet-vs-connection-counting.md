@@ -1,65 +1,46 @@
-# ADR 0013: Paket sayimi yerine baglanti (SYN) sayimi
+# ADR 0013: Count Connections Instead of Packets
 
-**Durum:** Kabul edildi
-**Tarih:** Faz B (gercek lab dogrulamasi)
-**Baglam:** Gercek lab verisiyle (Windows 10 -> Windows Server 2022,
-SMB + RDP zinciri) test edilirken bulundu.
+**Status:** Accepted
+**Context:** Translating packet captures into network events
 
-## Sorun
+## Decision
 
-`packet_translation.py`, her TCP/UDP paketini ayri bir "baglanti"
-event'i olarak sayiyordu. Kisa omurlu protokoller (SMB dosya paylasimi
-gezinme) ile uzun sureli, surekli veri akisi olan protokoller (RDP
-oturumu -- ekran/klavye/fare verisi surekli akar) arasinda adaletsiz
-bir karsilastirma olusuyordu.
+Count a TCP connection from its initial SYN packet, rather than counting every
+packet in the connection as a separate event. SYN-ACK, ACK, and data packets do
+not each create another connection event.
 
-Ilk gercek lab testinde, tek bir SMB gezinmesi 38 paket/event
-uretirken, tek bir RDP oturumu 1042 paket/event uretti -- oysa
-gercekte ikisi de "1 baglanti" idi. Bu, WeightedMarkovPredictionModel'in
-RDP'yi SMB'den yaklasik 27 kat daha "sik gozlemlenmis" sanmasina yol
-acti; ki bu, gercek saldiri sikligini degil, protokolun dogasi geregi
-urettigi paket hacmini yansitiyordu.
+## Rationale
 
-## Karar
+Packet counts reflect protocol behavior and connection duration as much as
+activity frequency. Counting initial connection attempts better represents
+observed connections and produces graph weights that are more useful for path
+analysis. This distinction was confirmed using a real VirtualBox lab capture,
+not only synthetic demo data.
 
-TCP icin sadece SAF SYN paketleri (baglanti baslangici, SYN=1,
-ACK=0) sayilir -- SYN-ACK, ACK, veri paketleri degil. Bu,
-`PacketRecord.is_new_connection` alaniyla isaretlenir ve
-`packet_translation.py`, bu alan `False` olan TCP paketlerini
-event'e cevirmeden eler.
+## Consequences
 
-## Bilinen Sinirlama: UDP
+Event weights represent connection starts rather than raw packet volume. Any
+future packet-volume analysis should be modeled separately.
 
-UDP, baglanti kavrami olmayan (connectionless) bir protokoldur --
-"baglanti baslangici" diye bir sey yoktur, bu yuzden bu filtre UDP'ye
-UYGULANAMAZ (`is_new_connection` UDP icin her zaman `True` kalir).
+## Lab Evidence and UDP Limitation
 
-Bu, pratikte onemli bir sinirlamadir: RDP'nin goruntu/ses akisi byuk
-olcude UDP uzerinden gider, bu yuzden uzun bir RDP oturumu hala
-yuzlerce UDP event'i uretebilir. Ikinci lab testinde bu acikca
-gorulmustur (SMB: 1 event, RDP: 695 event -- buyuk kismi UDP).
+A real VirtualBox lab capture (host ? Windows 10 ? Windows Server 2022) exposed
+the issue; synthetic events had assumed one connection equals one event and
+could not reveal it. One SMB browsing action generated 38 packet events, while
+one RDP session generated 1,042, even though both represented one connection.
+Raw packet counts therefore made RDP appear about 27 times more frequent and
+reflected protocol behavior rather than attack frequency.
 
-Bu, MVP kapsaminda BILEREK cozulmedi. Olasi gelecek cozumleri:
-- UDP icin de bir "akis" (flow) kavrami tanimlamak (orn. ayni
-  5-tuple'in [src_ip, dst_ip, src_port, dst_port, protocol] belirli
-  bir sure icinde tek bir "baglanti" sayilmasi).
-- Payload boyutuna gore agirliklandirma (buyuk veri akisi = tek bir
-  "oturum" olarak yorumlanabilir).
+Only pure TCP SYN packets (`SYN=1`, `ACK=0`) are marked as new connections.
+`PacketRecord.is_new_connection` carries that flag and
+`packet_translation.py` drops TCP records where it is false. UDP is
+connectionless, so the filter cannot identify a connection start and
+`is_new_connection` remains true for UDP. This remains an important limitation:
+RDP's video/audio traffic can still generate many UDP events. A second lab run
+showed SMB at one event and RDP at 695, mostly UDP.
 
-## Sonuc
-
-Edge weight'leri artik "gozlemlenen BAGLANTI SAYISI" anlamina geliyor,
-"gozlemlenen PAKET SAYISI" degil -- bu, ADR 0009'daki "ampirik gozlem
-sikligi" kavramiyla daha tutarlidir. Ancak UDP-agirlikli protokollerde
-(RDP gibi) bu duzeltme kismidir; sonuclar hala bir miktar UDP hacim
-onyargisi tasiyabilir (bkz. yukaridaki "Bilinen Sinirlama").
-
-## Nasil Bulundu
-
-Bu sorun, sentetik demo verisiyle degil, gercek bir VirtualBox lab
-ortaminda (host -> Windows 10 -> Windows Server 2022) gercek SMB ve
-RDP trafigi yakalanip pipeline'a verildiginde ortaya cikti. Sentetik
-senaryolarda her event elle, "1 baglanti = 1 event" varsayimiyla
-uretildigi icin bu sorun hic gorunmuyordu -- bu, projenin B fazinin
-(gercek veri dogrulamasi) tam olarak nicin gerekli oldugunun somut
-bir kanitidir.
+Possible future approaches are to define a UDP flow by a five-tuple within a
+time window, or to weight by payload size and interpret large transfers as one
+session. Neither is part of the MVP. Edge weights now mean observed connection
+starts rather than packet counts, but UDP-heavy protocols can retain volume
+bias.

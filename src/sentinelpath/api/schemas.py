@@ -2,19 +2,16 @@
 api.schemas
 =============
 
-FastAPI icin Pydantic istek/yanit semalari. Bu dosya BILEREK
-`core.models`'daki domain dataclass'larini DOGRUDAN API'ye maruz
-BIRAKMAZ -- ayri Pydantic modelleri tanimlar. Gerekce: domain modelleri
-(core.models) pipeline'in IC temsilidir ve HTTP/JSON sozlesmesinden
-bagimsiz kalmalidir (bkz. core/models.py'nin kendi ust-duzey gerekcesi,
-"domain katmani framework'ten haberdar olmamali"). API semasi
-degisirse (orn. bir alan yeniden adlandirilirsa), core.models'a
-DOKUNULMAZ.
+Pydantic request/response schemas for FastAPI. This module intentionally
+does not expose the domain dataclasses in `core.models` directly through the
+API. Separate Pydantic models keep the pipeline's internal domain
+representation independent of the HTTP/JSON contract (see the module-level
+documentation in core/models.py). API schema changes, such as renaming a
+field, do not require changes to `core.models`.
 
-NOT: Bu dosya `pydantic` bagimliligi gerektirir (bkz. pyproject.toml
-`api` ekstra grubu). Bu sandbox'ta pydantic kurulu olmadigi icin
-CALISTIRILARAK DOGRULANAMADI -- sadece sozdizimi kontrol edildi
-(bkz. ADR 0011).
+Note: This module requires the `api` extra from pyproject.toml. Pydantic was
+unavailable in the original environment, so runtime validation could not be
+performed there; see ADR 0011.
 """
 
 from __future__ import annotations
@@ -25,7 +22,7 @@ from pydantic import BaseModel, Field
 
 
 class NormalizedEventRequest(BaseModel):
-    """core.models.NormalizedEvent'in HTTP sozlesmesi karsiligi."""
+    """HTTP contract corresponding to core.models.NormalizedEvent."""
 
     event_id: str
     timestamp: datetime
@@ -39,15 +36,15 @@ class NormalizedEventRequest(BaseModel):
 
 
 class PredictRequest(BaseModel):
-    """POST /api/v1/predict icin istek govdesi."""
+    """Request body for POST /api/v1/predict."""
 
     events: list[NormalizedEventRequest] = Field(max_length=1000)
     known_hosts: list[str] = Field(
         max_length=200,
-        description="Feature vektoru cikarilacak ve graf'ta node olarak "
-        "yer alacak TUM host kimlikleri (bkz. ADR 0005).",
+        description="All host IDs to extract feature vectors for and include "
+        "as graph nodes (see ADR 0005).",
     )
-    start_node: str = Field(description="Analiz edilecek, zaten ele gecirilmis host.")
+    start_node: str = Field(description="Compromised host to analyze.")
     feature_window_start: datetime
     feature_window_end: datetime
     baseline_window_start: datetime
@@ -74,7 +71,7 @@ class RecommendationResponse(BaseModel):
 
 
 class ReportResponse(BaseModel):
-    """SentinelPathReport'un HTTP yanit sozlesmesi karsiligi."""
+    """HTTP response representation of SentinelPathReport."""
 
     target_node: str
     risk_scores: list[RiskScoreResponse]

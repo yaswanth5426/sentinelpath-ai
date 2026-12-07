@@ -1,20 +1,19 @@
-"""
-prediction.domain.ports
+"""prediction.domain.ports
 =========================
 
-Bu proje boyunca en cok DEGISECEK katman burasidir -- sistem prompt'ta
-belirtildigi gibi Faz 6'da Isolation Forest, Random Forest, XGBoost, GNN,
-Temporal Graph Network gibi birden fazla yaklasim karsilastirilacak.
+This is the pipeline layer expected to change most often: phase 6 will
+compare approaches such as Isolation Forest, Random Forest, XGBoost, GNN,
+and Temporal Graph Network, as outlined in the system plan.
 
-Bu port'un var olma nedeni tam olarak budur: `application/predict_next_step.py`
-(Faz 6'da yazilacak use-case) SADECE bu Protocol'u bilecek. Hangi somut model
-calisiyor olursa olsun (RandomForestAdapter, MarkovChainAdapter,
-GNNAdapter, ...), use-case kodu TEK SATIR bile degismeyecek. Model
-degisikligi, sadece dependency-injection / config seviyesinde bir karardir.
+That is why this port exists. The use case in
+`application/predict_next_step.py` (planned for phase 6) knows only this
+Protocol. Regardless of the concrete model (RandomForestAdapter,
+MarkovChainAdapter, GNNAdapter, etc.), the use-case code does not change.
+Choosing a different model is a dependency-injection or configuration
+decision.
 
-Bu, "Attack Path Engine vs Prediction Model" ayriminin kod seviyesindeki
-somut yansimasidir (bkz. ARCHITECTURE.md).
-"""
+This is the code-level expression of the separation between the Attack
+Path Engine and Prediction Model (see ARCHITECTURE.md)."""
 
 from __future__ import annotations
 
@@ -25,19 +24,18 @@ from sentinelpath.core.models import CandidatePath, PredictionResult
 
 class PredictionModelPort(Protocol):
     def predict(self, candidate_paths: list[CandidatePath]) -> PredictionResult:
-        """Attack Path Engine'in urettigi yapisal olarak mumkun adaylar
-        icinden, her biri icin bir olasilik degeri hesaplar.
+        """Calculate a probability for each structurally possible candidate
+        produced by the Attack Path Engine.
 
-        Onemli: Bu metod candidate_paths listesinin DISINDA yeni bir teknik
-        'uyduramaz' -- yalnizca verilen adaylari siralar/agirliklandirir.
-        Bu kisitlama acikanabilirligi korur: bir tahminin her zaman graf
-        yapisinda karsiligi olan bir dayanagi vardir.
+        This method cannot invent a technique outside `candidate_paths`; it
+        only ranks and weights the supplied candidates. This constraint
+        preserves explainability: every prediction has support in the graph.
         """
         ...
 
     def model_name(self) -> str:
-        """Raporlama ve loglama icin model kimligi (orn. 'random_forest_v1',
-        'markov_chain_v1'). RiskScore ve Report ciktilarinda hangi modelin
-        tahmin urettigini izlenebilir kilmak icin kullanilir.
+        """Return the model identity for reporting and logging (e.g.
+        `random_forest_v1` or `markov_chain_v1`). This tracks which model
+        produced a prediction in RiskScore and Report outputs.
         """
         ...
